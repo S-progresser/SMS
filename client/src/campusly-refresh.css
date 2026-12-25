@@ -210,3 +210,10 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .course-directory-row { padding: 12px 0; gap: 10px; }
   .directory-actions { padding-left: 0; }
 }
+
+.live-demo-picker { margin: 0 0 22px; padding: 14px; border: 1px solid #ded9f4; border-radius: 12px; background: #f3f0ff; }
+.live-demo-picker p { flex-basis: 100%; margin: 2px 0 0; color: #50466f; font-size: 12px; }
+.live-demo-picker button:focus-visible, .demo-mode-banner button:focus-visible { outline: 3px solid #5141a3; outline-offset: 3px; }
+.demo-mode-banner { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 20px; padding: 12px 16px; border: 1px solid #dcd4f6; border-radius: 12px; background: #f2efff; color: #392873; font-size: 14px; }
+.demo-mode-banner span { flex: 1; }
+.demo-mode-banner button { border: 1px solid #bdb0e6; border-radius: 8px; padding: 6px 10px; color: #392873; background: white; font-weight: 650; }

@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import Papa from 'papaparse';
 import { QRCodeSVG } from 'qrcode.react';
+import { createDemoSession, demoLogin, demoRequest, isDemoToken } from './demoWorkspace.js';
 import {
   Activity, BookOpen, CalendarDays, Check, ChevronDown, CircleDollarSign,
   ClipboardCheck, GraduationCap, LayoutDashboard, LogOut, Megaphone, Printer,
@@ -37,6 +38,7 @@ const navByRole = {
 };
 
 async function request(path, { method = 'GET', body, token, headers = {} } = {}) {
+  if (isDemoToken(token)) return demoRequest(path, { method, token });
   const response = await fetch(`${API}${path}`, {
     method,
     headers: {
@@ -137,7 +139,8 @@ function Login({ onLogin, studentOnly = false, currentRoleMismatch = false }) {
         setMessage(result.message);
       } else {
         const endpoint = studentOnly ? '/auth/student/login' : '/auth/login';
-        onLogin(await request(endpoint, { method: 'POST', body: { email, password } }));
+        const demo = demoLogin(email, password, studentOnly);
+        onLogin(demo || await request(endpoint, { method: 'POST', body: { email, password } }));
       }
     } catch (reason) { setError(reason.message); }
     finally { setBusy(false); }
@@ -177,13 +180,13 @@ function Login({ onLogin, studentOnly = false, currentRoleMismatch = false }) {
             : studentOnly
               ? 'Use the student login details provided by your school. Temporary passwords must be changed before continuing.'
               : 'Sign in with your college account to continue.'}</p>
-          {import.meta.env.VITE_CAMPUS_DEMO === 'true' && mode === 'login' && <div className="demo-account-picker">
-            <small>LOCAL DEMO · READ ONLY</small>
-            {(studentOnly ? ['student'] : ['student', 'faculty', 'admin']).map(role => <button type="button" key={role} onClick={() => {
-              setEmail(role + '@college.example');
-              setPassword({ student: 'StudentDemo123!', faculty: 'FacultyDemo123!', admin: 'AdminDemo123!' }[role]);
-              setError(''); setMessage('');
-            }}>{role[0].toUpperCase() + role.slice(1)}</button>)}
+          {mode === 'login' && <div className="demo-account-picker live-demo-picker">
+            <small>EXPLORE A READ-ONLY DEMO</small>
+            {(studentOnly ? ['student'] : ['admin', 'faculty', 'student']).map(role =>
+              <button type="button" key={role} onClick={() => onLogin(createDemoSession(role))}>
+                {roleLabels[role]} demo
+              </button>)}
+            <p>Sample data only. No college account needed.</p>
           </div>}
           {currentRoleMismatch && <div className="alert alert-error" role="alert">This link is for student accounts. Sign in with a student account to continue.</div>}
           {error && <div className="alert alert-error" role="alert">{error}</div>}
@@ -361,6 +364,7 @@ function Workspace({ token, user, setUser, onLogout }) {
           <div className="topbar-actions"><span className="today-label"><CalendarDays size={15} />{new Intl.DateTimeFormat('en', { weekday: 'short', month: 'short', day: 'numeric' }).format(new Date())}</span><div className={`user-avatar small ${user.role}`}>{initials(user.fullName)}</div></div>
         </header>
         <div className="page-content">
+          {isDemoToken(token) && <div className="demo-mode-banner" role="status"><ShieldCheck size={17} /> <span><strong>Read-only demo</strong> · You are viewing fictional campus data. Changes are disabled.</span><button type="button" onClick={onLogout}>Switch role</button></div>}
           <div className="page-heading">
             <div><div className="eyebrow">{user.role === 'admin' ? 'CAMPUS ADMINISTRATION' : user.role === 'faculty' ? 'TEACHING WORKSPACE' : 'STUDENT PORTAL'}</div><h1>{pageTitle(page, user.role)}</h1><p>{pageSubtitle(page, user.role)}</p></div>
             {user.role === 'faculty' && data.offerings?.length > 0 && <label className="offering-select"><span>Course section</span><select value={selectedOffering || data.offerings[0].id} onChange={(e) => setSelectedOffering(e.target.value)}>{data.offerings.map((item) => <option key={item.id} value={item.id}>{item.code} · {item.section}</option>)}</select><ChevronDown size={15} /></label>}
