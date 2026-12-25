@@ -3,7 +3,7 @@ const prefix = 'campusly-demo-v1:';
 const roles = ['admin', 'faculty', 'student'];
 const names = { admin: 'Campus Admin', faculty: 'Arjun Mehta', student: 'Aanya Rao' };
 const passwords = { admin: 'AdminDemo123!', faculty: 'FacultyDemo123!', student: 'StudentDemo123!' };
-const college = { id: 1, code: 'CAMP', name: 'Campusly Demo College' };
+const college = { id: 1, code: 'CAMP', name: 'SLNora Demo College' };
 const departments = [
   { id: 1, code: 'CS', name: 'Computer Science', collegeId: 1, collegeName: college.name },
   { id: 2, code: 'MAT', name: 'Mathematics', collegeId: 1, collegeName: college.name }

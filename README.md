@@ -1,4 +1,4 @@
-# College Management System
+# SLNora College Management
 
 Responsive React dashboard with a Node/Express API and PostgreSQL. The API uses
 parameterized SQL, schema validation, bcrypt password hashes, short-lived JWTs,

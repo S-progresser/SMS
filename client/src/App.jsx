@@ -149,7 +149,7 @@ function Login({ onLogin, studentOnly = false, currentRoleMismatch = false }) {
   return (
     <main className="login-shell">
       <section className="login-aside">
-        <div className="brand campus-brand"><span className="brand-mark"><GraduationCap size={23} /></span><span>Campusly</span><span className="brand-divider" /><small>College workspace</small></div>
+        <div className="brand campus-brand"><span className="brand-mark"><GraduationCap size={23} /></span><span>SLNora</span><span className="brand-divider" /><small>College workspace</small></div>
         <div className="aside-copy">
           <div className="campus-kicker"><span /> CAMPUS OPERATIONS</div>
           <h1>Your campus,<br /><em>in focus.</em></h1>
@@ -171,9 +171,9 @@ function Login({ onLogin, studentOnly = false, currentRoleMismatch = false }) {
         <div className="aside-bottom"><span className="campus-status" /> Designed for students, faculty and administrators</div>
       </section>
       <section className="login-main">
-        <div className="mobile-brand brand"><span className="brand-mark"><GraduationCap size={20} /></span>Campusly</div>
+        <div className="mobile-brand brand"><span className="brand-mark"><GraduationCap size={20} /></span>SLNora</div>
         <div className="login-card">
-          <div className="eyebrow">{studentOnly ? 'STUDENT PORTAL' : 'CAMPUSLY / ACCOUNT ACCESS'}</div>
+          <div className="eyebrow">{studentOnly ? 'STUDENT PORTAL' : 'SLNORA / ACCOUNT ACCESS'}</div>
           <h2>{mode === 'forgot' ? 'Reset your password' : studentOnly ? 'Student sign in' : 'Welcome back.'}</h2>
           <p className="muted">{mode === 'forgot'
             ? 'We’ll send a secure reset link to your college email.'
@@ -224,7 +224,7 @@ function ResetPassword({ token, returnPath }) {
     finally { setBusy(false); }
   }
   return <main className="reset-shell"><div className="login-card reset-card">
-    <div className="brand"><span className="brand-mark"><GraduationCap size={20} /></span>Campusly</div>
+    <div className="brand"><span className="brand-mark"><GraduationCap size={20} /></span>SLNora</div>
     <div className="eyebrow">ACCOUNT SECURITY</div><h2>Choose a new password</h2>
     <p className="muted">Use at least 12 characters for a stronger password.</p>
     {error && <div className="alert alert-error">{error}</div>}
@@ -340,7 +340,7 @@ function Workspace({ token, user, setUser, onLogout }) {
   return (
     <div className="app-shell">
       <aside className={`sidebar ${mobileNav ? 'sidebar-open' : ''}`}>
-        <div className="brand sidebar-brand"><span className="brand-mark"><GraduationCap size={21} /></span><span>Campusly</span><button className="icon-button mobile-close" onClick={() => setMobileNav(false)} aria-label="Close menu"><X size={18} /></button></div>
+        <div className="brand sidebar-brand"><span className="brand-mark"><GraduationCap size={21} /></span><span>SLNora</span><button className="icon-button mobile-close" onClick={() => setMobileNav(false)} aria-label="Close menu"><X size={18} /></button></div>
         <div className="workspace-label">WORKSPACE</div>
         <div className="role-chip"><span className={`role-dot ${user.role}`} />{roleLabels[user.role]}</div>
         <nav className="side-nav" aria-label="Main navigation">
@@ -373,7 +373,7 @@ function Workspace({ token, user, setUser, onLogout }) {
           {notice && <div className="toast"><Check size={17} />{notice}</div>}
           {error && <div className="alert alert-error page-alert" role="alert"><span>{error}</span><button className="text-button" onClick={load}>Try again</button></div>}
           {user.mustChangePassword ? <EmptyState title="Password change required" text="Update your temporary password above before opening campus features." /> : loading ? <Loading /> : <PageView courseFilter={courseFilter} page={page} role={user.role} user={user} data={data} token={token} onRefresh={refresh} onNavigate={changePage} />}
-          <footer className="page-footer"><span>Campusly College Management</span><span>Secure academic workspace <ShieldCheck size={13} /></span></footer>
+          <footer className="page-footer"><span>SLNora College Management</span><span>Secure academic workspace <ShieldCheck size={13} /></span></footer>
         </div>
       </main>
     </div>
@@ -1161,7 +1161,7 @@ function ReceiptDialog({ invoice, payment, onClose }) {
   return <div className="receipt-backdrop" role="presentation" onClick={(event)=>event.target===event.currentTarget&&onClose()}>
     <section className="receipt-dialog" role="dialog" aria-modal="true" aria-labelledby="receipt-title">
       <div className="receipt-print">
-        <div className="receipt-brand"><GraduationCap size={22}/><span>Campusly</span></div>
+        <div className="receipt-brand"><GraduationCap size={22}/><span>SLNora</span></div>
         <div className="eyebrow">PAYMENT RECEIPT</div>
         <h2 id="receipt-title">Fee payment received</h2>
         <p className="receipt-reference">Receipt {receiptNumber}</p>

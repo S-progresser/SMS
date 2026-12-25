@@ -18,7 +18,7 @@ const publicUser = ({ password, ...user }) => ({ ...user, id: accounts.findIndex
 
 export function demoApi() {
   return {
-    name: 'campusly-local-demo',
+    name: 'slnora-local-demo',
     configureServer(server) {
       server.middlewares.use(async (req, res, next) => {
         const path = new URL(req.url, 'http://127.0.0.1').pathname;
@@ -63,7 +63,7 @@ export function demoApi() {
           '/api/admin/departments': { data: [{ id: 1, code: 'CS', name: 'Computer Science' }] },
           '/api/admin/courses': { data: courses },
           '/api/admin/offerings': { data: courses },
-          '/api/admin/colleges': { data: [{ id: 1, code: 'CAMP', name: 'Campusly Demo College' }] },
+          '/api/admin/colleges': { data: [{ id: 1, code: 'CAMP', name: 'SLNora Demo College' }] },
           '/api/admin/announcements': { data: notices }
         };
         if (fixtures[path]) return send(200, fixtures[path]);

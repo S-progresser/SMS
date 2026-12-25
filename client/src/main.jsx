@@ -7,4 +7,4 @@ createRoot(document.getElementById('root')).render(
   <React.StrictMode><App /></React.StrictMode>
 );
 
-import './campusly-refresh.css';
+import './slnora-refresh.css';
