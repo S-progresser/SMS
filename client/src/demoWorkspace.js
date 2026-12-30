@@ -1,3 +1,4 @@
+import { indiaDate } from './schedule.js';
 import { atRiskList, validThreshold } from '../../server/src/lib/atRisk.js';
 import { attendanceStats, overallAttendance } from '../../server/src/lib/academics.js';
 
@@ -98,10 +99,22 @@ export function demoRequest(path, { method = 'GET', token } = {}) {
     const data = users.filter(user => user.role === 'student' && (!grade || Number(grade) === user.gradeLevel));
     return structuredClone({ data, total: data.length, page: 1, limit: 100, colleges: [college] });
   }
+  if (route.endsWith('/timetable/today') || route === '/admin/timetable/slots') {
+    const date = indiaDate();
+    const weekday = new Date(date+'T00:00:00Z').getUTCDay() || 7;
+    const data = offerings.slice(0,2).map((o,i)=>({
+      ...o,weekday,teacher:names.faculty,room:['Hall 204','Lab 3'][i],starts:['09:00','11:00'][i],
+      ends:['10:00','12:00'][i],first:date,last:date,editable:true
+    }));
+    if (role === 'admin') return {today:date,first:date,last:date,faculty:[],data:data.map(row=>({
+      ...row,...offerings.find(o=>o.id===Number(url.searchParams.get('offeringId'))),id:row.id
+    }))};
+    return {date,data};
+  }
   const fixtures = {
     '/admin/users': { data: users, total: users.length, page: 1, limit: 100, colleges: [college] },
     '/admin/departments': { data: departments }, '/admin/courses': { data: courses },
-    '/admin/offerings': { data: offerings }, '/admin/colleges': { data: [college] },
+    '/admin/offerings': { data: offerings.map(o=>({...o,collegeId:1})) }, '/admin/colleges': { data: [college] },
     '/admin/terms': { data: terms }, '/admin/announcements': { data: announcements },
     '/admin/fees': { data: [] }, '/admin/exams': { data: exams }, '/admin/invoices': { data: [] },
     '/admin/service-registration': { settings: [], registrations: [], colleges: [college] },

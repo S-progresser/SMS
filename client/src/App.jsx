@@ -1,3 +1,5 @@
+import { indiaDate } from './schedule.js';
+import { EnrollmentCsv, Timetable, Today } from './Timetable.jsx';
 import { Fragment, useCallback, useEffect, useRef, useMemo, useState } from 'react';
 import { attendanceLabel, allPages, matchingRows, cellText, csvCell, tableCsv } from './table.js';
 import Papa from 'papaparse';
@@ -19,7 +21,7 @@ const navByRole = {
   admin: [
     ['overview', 'Overview', LayoutDashboard], ['departments', 'Departments', BookOpen],
     ['courses', 'Courses', NotebookTabs], ['users', 'People', Users], ['students', 'Students', GraduationCap],
-    ['offerings', 'Course sections', GraduationCap], ['fees', 'Fees & exams', CircleDollarSign],
+    ['offerings', 'Course sections', GraduationCap], ['timetable', 'Timetable', CalendarDays], ['fees', 'Fees & exams', CircleDollarSign],
     ['service-registration', 'Service registration', CircleDollarSign],
     ['assistant', 'Student assistant', Search], ['announcements', 'Announcements', Megaphone]
   ],
@@ -330,6 +332,9 @@ function Workspace({ token, user, setUser, onLogout }) {
             loadDirectory('/admin/users', token), request('/admin/departments', { token }), request('/admin/colleges', { token })
           ]);
           next = { users: users.data, departments: departments.data, colleges: colleges.data };
+        } else if (page === 'timetable') {
+          const [offerings,colleges] = await Promise.all([request('/admin/offerings',{token}),request('/admin/colleges',{token})]);
+          next = {offerings:offerings.data,colleges:colleges.data};
         } else if (page === 'offerings') {
           const [offerings, courses, terms, users] = await Promise.all([
             request('/admin/offerings', { token }), request('/admin/courses', { token }),
@@ -379,6 +384,9 @@ function Workspace({ token, user, setUser, onLogout }) {
         else if (page === 'service-registration') next = await request('/student/service-registration', { token });
         else if (page === 'announcements') next = await request('/student/announcements', { token });
       }
+      if (page === 'overview' && user.role !== 'admin' && !user.mustChangePassword) {
+        next.today = await request('/' + user.role + '/timetable/today',{token});
+      }
       const course = new URLSearchParams(location.search).get('course');
       if (user.role === 'student' && course && ['materials','attendance','grades'].includes(page)) {
         const dashboard = await request('/student/dashboard', { token });
@@ -390,6 +398,15 @@ function Workspace({ token, user, setUser, onLogout }) {
   }, [token, user.role, user.collegeId, user.mustChangePassword, page, selectedOffering, threshold, refreshKey]);
 
   useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    if (page !== 'overview' || !data.today) return;
+    const check = () => {
+      if (indiaDate() !== data.today.date) setRefreshKey(key => key + 1);
+    };
+    const timer = setInterval(check, 30000);
+    window.addEventListener('focus', check);
+    return () => { clearInterval(timer); window.removeEventListener('focus', check); };
+  }, [page, data.today]);
   const refresh = (message) => { setNotice(message); setRefreshKey((key) => key + 1); window.setTimeout(() => setNotice(''), 3500); };
   const changePage = (nextPage, course = null) => {
     const query = course ? '?course=' + course.id : selectedOffering ? '?section=' + selectedOffering : '';
@@ -421,7 +438,7 @@ function Workspace({ token, user, setUser, onLogout }) {
       <main className="main-area">
         <header className="topbar">
           <div className="topbar-left"><button className="icon-button mobile-menu" onClick={() => setMobileNav(true)} aria-label="Open menu"><Menu size={20} /></button><div className="breadcrumbs">Campus / <strong>{selectedNav[1]}</strong></div></div>
-          <div className="topbar-actions"><span className="today-label"><CalendarDays size={15} />{new Intl.DateTimeFormat('en', { weekday: 'short', month: 'short', day: 'numeric' }).format(new Date())}</span><div className={`user-avatar small ${user.role}`}>{initials(user.fullName)}</div></div>
+          <div className="topbar-actions"><span className="today-label"><CalendarDays size={15} />{new Intl.DateTimeFormat('en', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'Asia/Kolkata' }).format(new Date())}</span><div className={`user-avatar small ${user.role}`}>{initials(user.fullName)}</div></div>
         </header>
         <div className="page-content">
           {isDemoToken(token) && <div className="demo-mode-banner" role="status"><ShieldCheck size={17} /> <span><strong>Read-only demo</strong> · You are viewing fictional campus data. Changes are disabled.</span><button type="button" onClick={onLogout}>Switch role</button></div>}
@@ -469,6 +486,7 @@ function AdminPage({ page, user, data, token, onRefresh, onNavigate }) {
   if (page === 'departments') return <Departments data={data.departments || []} colleges={data.colleges || []} user={user} token={token} onRefresh={onRefresh} />;
   if (page === 'courses') return <Courses data={data} token={token} onRefresh={onRefresh} />;
   if (page === 'users') return <People data={data} user={user} token={token} onRefresh={onRefresh} />;
+  if (page === 'timetable') return data.colleges ? <Timetable data={data} token={token} request={request} readOnly={isDemoToken(token)}/> : null;
   if (page === 'offerings') return <Offerings data={data} token={token} onRefresh={onRefresh} />;
   if (page === 'fees') return <FeesAndExams data={data} user={user} token={token} onRefresh={onRefresh} />;
   if (page === 'service-registration') return <ServiceRegistrationAdmin data={data} user={user} token={token} onRefresh={onRefresh} />;
@@ -896,7 +914,8 @@ function Offerings({ data, token, onRefresh }) {
     catch(reason){setError(reason.message);} finally{setEnrolling(false);}
   }
   return <div className="content-grid"><section className="panel"><PanelHeading title="Course sections" description="Course, term, and faculty assignments." /><DataTable rows={data.offerings||[]} columns={[['code','Code'],['title','Course'],['section','Section'],['term','Term'],['faculty','Faculty'],['students','Students']]} empty="No course sections yet." />
-    <div className="enroll-box"><h3>Enroll students</h3><p>Enter student account IDs, separated by commas.</p><form className="enroll-form" onSubmit={enroll}><select value={offeringId} onChange={(e)=>setOfferingId(e.target.value)} required><option value="">Choose section…</option>{(data.offerings||[]).map((item)=><option value={item.id} key={item.id}>{item.code} · {item.section}</option>)}</select><input value={studentId} onChange={(e)=>setStudentId(e.target.value)} placeholder="Student IDs, e.g. 12, 14" required /><button className="button button-secondary button-small" disabled={enrolling}>{enrolling?'Enrolling…':'Enroll'}</button></form>{error&&<p className="field-error">{error}</p>}</div>
+    <div className="enroll-box"><h3>Enroll students</h3><p>Enrollment updates the timetable tomorrow. Enter account IDs separated by commas or load a CSV.</p>
+      <EnrollmentCsv onIds={setStudentId} onError={setError}/><form className="enroll-form" onSubmit={enroll}><select value={offeringId} onChange={(e)=>setOfferingId(e.target.value)} required><option value="">Choose section…</option>{(data.offerings||[]).filter(item=>!item.retired).map((item)=><option value={item.id} key={item.id}>{item.code} · {item.section}</option>)}</select><input value={studentId} onChange={(e)=>setStudentId(e.target.value)} placeholder="Student IDs, e.g. 12, 14" required /><button className="button button-secondary button-small" disabled={enrolling}>{enrolling?'Enrolling…':'Enroll'}</button></form>{error&&<p className="field-error">{error}</p>}</div>
   </section><FormPanel title="Create a section" description="Assign a faculty member to a course and term." onSubmit={async(values)=>request('/admin/offerings',{method:'POST',token,body:{...values,courseId:Number(values.courseId),termId:Number(values.termId),facultyId:Number(values.facultyId)}})} onRefresh={onRefresh} fields={[
     {name:'courseId',label:'Course',type:'select',options:(data.courses||[]).map((item)=>[item.id,`${item.code} · ${item.title}`]),required:true},
     {name:'termId',label:'Academic term',type:'select',options:(data.terms||[]).map((item)=>[item.id,item.name]),required:true},
@@ -979,6 +998,7 @@ function FacultyPage({ page, data, token, onRefresh }) {
 function FacultyOverview({ data }) {
   return <>
     <div className="welcome-strip faculty-welcome"><div className="welcome-icon"><BookOpen size={21} /></div><div><strong>Your teaching, in focus</strong><p>Choose a course section to take attendance, grade work, or share resources.</p></div><span className="welcome-date">{data.offerings?.length||0} assigned section(s)</span></div>
+    <Today schedule={data.today}/>
     <section className="panel"><PanelHeading title="Assigned course sections" description="Your current teaching assignments." />
       {data.offerings?.length ? <div className="course-cards">{data.offerings.map((item)=><article className="course-card" key={item.id}><div className="course-card-top"><span className="course-code">{item.code}</span><span className="course-semester">SEM {item.semester}</span></div><h3>{item.title}</h3><p>{item.term} · Section {item.section}</p><div className="course-card-bottom"><span><Users size={15}/>{item.students} students</span><span>{item.credits} credits</span></div></article>)}</div> : <EmptyState title="No sections yet" text="Your assigned sections will appear here." />}
     </section>
@@ -1264,6 +1284,7 @@ function StudentOverview({ data, user, onNavigate }) {
       </div>
       <div className="identity-count"><strong>{attendance.length}</strong><span>Enrolled courses</span></div>
     </section>
+    <Today schedule={data.today}/>
     <section className="panel student-courses">
       <div className="course-section-heading"><div><div className="eyebrow">ACADEMIC WORKSPACE</div><h2>My courses</h2><p>Access attendance, marks and learning resources for each course.</p></div><span className="course-count">{attendance.length} courses</span></div>
       {attendance.length ? <div className="course-directory">
@@ -1553,12 +1574,12 @@ function initials(s='') { return s.trim().split(/\s+/).slice(0,2).map((part)=>pa
 function capitalize(value='') { return String(value).replaceAll('_',' ').replace(/\b\w/g,(char)=>char.toUpperCase()); }
 function money(value,currency='INR') { return new Intl.NumberFormat(undefined,{style:'currency',currency:currency||'INR',maximumFractionDigits:2}).format(Number(value)||0); }
 function pageTitle(page,role) {
-  const labels={overview:role==='student'?'Welcome back':role==='faculty'?'Good morning':'Campus overview',colleges:'Colleges & campuses',students:'Student records',departments:'Academic departments',courses:'Course catalog',users:'People & accounts',offerings:'Course sections',fees:role==='student'?'My fees':'Fees & examinations',announcements:'Campus announcements',attendance:role==='student'?'Attendance overview':'Daily attendance',marks:'Assessments & marks',materials:'Study materials','at-risk':'At-risk students',analytics:'Student analytics',exams:'Exam schedule',grades:role==='student'?'Course marks & GPA':'Grades & GPA','service-registration':'Student Service Registration',assistant:'Student records assistant'};
+  const labels={overview:role==='student'?'Welcome back':role==='faculty'?'Good morning':'Campus overview',colleges:'Colleges & campuses',students:'Student records',departments:'Academic departments',courses:'Course catalog',users:'People & accounts',timetable:'Timetable',offerings:'Course sections',fees:role==='student'?'My fees':'Fees & examinations',announcements:'Campus announcements',attendance:role==='student'?'Attendance overview':'Daily attendance',marks:'Assessments & marks',materials:'Study materials','at-risk':'At-risk students',analytics:'Student analytics',exams:'Exam schedule',grades:role==='student'?'Course marks & GPA':'Grades & GPA','service-registration':'Student Service Registration',assistant:'Student records assistant'};
   return labels[page]||'Campus workspace';
 }
 function pageSubtitle(page,role) {
   const content={
-    admin:{overview:'A clear view of your academic community.',colleges:'Create colleges and campuses, then assign college admins.',students:'Browse student records by class and college, including imported CSV fields.',departments:'Organize the departments that power your campus.',courses:'Build and maintain the academic course catalog.',users:'Manage college admins, faculty, student accounts, and CSV imports.',offerings:'Connect courses, terms, faculty, and students.',fees:'Manage fee structures and published exam schedules.',announcements:'Share important updates with your campus community.','service-registration':'Set the academic year for the ₹100 annual service registration and review requests.',assistant:'Look up students in your authorized scope. Contact and address data stay inside this application.'},
+    admin:{timetable:'Manage weekly classes and teaching assignments.',overview:'A clear view of your academic community.',colleges:'Create colleges and campuses, then assign college admins.',students:'Browse student records by class and college, including imported CSV fields.',departments:'Organize the departments that power your campus.',courses:'Build and maintain the academic course catalog.',users:'Manage college admins, faculty, student accounts, and CSV imports.',offerings:'Connect courses, terms, faculty, and students.',fees:'Manage fee structures and published exam schedules.',announcements:'Share important updates with your campus community.','service-registration':'Set the academic year for the ₹100 annual service registration and review requests.',assistant:'Look up students in your authorized scope. Contact and address data stay inside this application.'},
     faculty:{overview:'Your courses, students, and teaching tools.',students:'Browse students across colleges and inspect their imported CSV fields.',assistant:'Search your assigned students. Contact and address data stay inside this application.',attendance:'Record date-wise attendance for your assigned section.',marks:'Manage assessments and record student scores.',materials:'Share helpful learning resources with students.','at-risk':'Review attendance and marks for the selected section.',analytics:'Understand attendance and assessment trends.'},
     student:{overview:'A little progress each day adds up.',attendance:'Track each class record, subject attendance, and shortages.',exams:'Know what’s coming and plan your study time.',grades:'Review assessment marks and academic progress for each course.',fees:'See your invoices, payment history, balances, and printable receipts.','service-registration':'Submit your annual service registration request and view its payment status.',materials:'Find resources shared by your course faculty.',announcements:'The latest updates from your campus.'}
   };

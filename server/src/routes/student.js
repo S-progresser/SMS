@@ -1,9 +1,11 @@
+import { today } from './timetable.js';
 import { Router } from 'express';
 import { query } from '../db/pool.js';
 import { asyncHandler, HttpError } from '../lib/errors.js';
 import { attendanceStats, overallAttendance, gradePointFromPercentage } from '../lib/academics.js';
 
 const router = Router();
+router.get('/timetable/today', today);
 
 const attendanceQuery = `
   SELECT o.id,c.code,c.title,o.section,

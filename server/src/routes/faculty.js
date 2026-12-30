@@ -1,3 +1,4 @@
+import { today } from './timetable.js';
 import { atRiskList, validThreshold } from '../lib/atRisk.js';
 import { Router } from 'express';
 import { pool, query } from '../db/pool.js';
@@ -6,6 +7,7 @@ import { pagination, safeText, validate, z } from '../lib/validation.js';
 import { attendanceStats, overallAttendance } from '../lib/academics.js';
 
 const router = Router();
+router.get('/timetable/today', today);
 
 async function ownedOffering(offeringId, faculty) {
   const result = await query(
@@ -25,7 +27,7 @@ router.get('/offerings', asyncHandler(async (req, res) => {
      JOIN academic_terms t ON t.id=o.term_id
      LEFT JOIN offering_students os ON os.offering_id=o.id
      JOIN departments d ON d.id=c.department_id
-     WHERE o.faculty_id=$1 AND d.college_id=$2
+     WHERE o.faculty_id=$1 AND d.college_id=$2 AND o.retired_on IS NULL
      GROUP BY o.id,t.name,t.starts_on,c.code,c.title,c.credits,c.semester
      ORDER BY t.starts_on DESC,c.code,o.section`,
     [req.user.id, req.user.collegeId]
