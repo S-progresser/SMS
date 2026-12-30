@@ -16,8 +16,8 @@ function permittedStudentDetails(additionalData) {
 }
 
 router.get('/students', asyncHandler(async (req, res) => {
-  const { query: search } = validate(
-    z.object({ query: z.string().trim().min(2).max(100) }),
+  const { query: search, page } = validate(
+    z.object({ query: z.string().trim().min(2).max(100), page: z.coerce.number().int().min(1).max(1000000).default(1) }),
     req.query
   );
   const escapedSearch = search.toLowerCase().replace(/[!%_]/g, '!$&');
@@ -43,11 +43,12 @@ router.get('/students', asyncHandler(async (req, res) => {
          JOIN course_offerings o ON o.id=os.offering_id
          WHERE os.student_id=u.id AND o.faculty_id=$4
        ))
-     ORDER BY u.full_name LIMIT 20`,
-    [req.user.collegeId, `%${escapedSearch}%`, req.user.role, req.user.id]
+     ORDER BY u.full_name,u.id LIMIT 21 OFFSET $5`,
+    [req.user.collegeId, `%${escapedSearch}%`, req.user.role, req.user.id, (page - 1) * 20]
   );
   res.json({
-    data: result.rows.map((row) => ({
+    hasNext: result.rows.length > 20,
+    data: result.rows.slice(0, 20).map((row) => ({
       id: Number(row.id),
       fullName: row.fullName,
       studentNo: row.studentNo,

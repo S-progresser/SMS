@@ -32,7 +32,7 @@ function assistantApp(user) {
 test('student assistant scopes faculty lookups and only returns approved details', async (t) => {
   const database = t.mock.method(pool, 'query', async (sql, params) => {
     assert.match(sql, /os\.student_id=u\.id AND o\.faculty_id=\$4/);
-    assert.deepEqual(params, [3, '%sam!%!_%', 'faculty', 21]);
+    assert.deepEqual(params, [3, '%sam!%!_%', 'faculty', 21, 0]);
     return {
       rows: [{
         id: '18', fullName: 'Sam Student', studentNo: 'S-18', gradeLevel: 8,

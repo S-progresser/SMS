@@ -30,3 +30,16 @@ test('returned fixtures cannot be mutated across requests', () => {
 test('demo assistant searches fictional records', () => {
   assert.equal(demoRequest('/agent/students?query=Aanya', createDemoSession('faculty')).data.length, 1);
 });
+
+test('demo directories, marks and analytics work locally and reject edits', () => {
+  const session = createDemoSession('faculty');
+  const roster = demoRequest('/faculty/students', session);
+  assert.ok(roster.total > 10);
+  assert.equal(roster.data.length, roster.total);
+  assert.ok(demoRequest('/faculty/students?gradeLevel=1', session).data.every(row => row.gradeLevel === 1));
+  const { students } = demoRequest('/faculty/offerings/101/analytics', session);
+  assert.ok(students.every(row => Number.isFinite(row.attendancePercentage)));
+  const path = '/faculty/assessments/1/marks';
+  assert.ok(demoRequest(path, session).data.length);
+  assert.throws(() => demoRequest(path, { ...session, method: 'PUT' }), /read-only/);
+});

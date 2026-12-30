@@ -68,7 +68,7 @@ router.get('/students', asyncHandler(async (req, res) => {
      WHERE u.role='student' AND u.is_active=TRUE
        AND u.college_id=$1
        AND ($2::smallint IS NULL OR sp.grade_level=$2)
-     ORDER BY c.name,sp.grade_level NULLS LAST,u.full_name
+     ORDER BY c.name,sp.grade_level NULLS LAST,u.full_name,u.id
      LIMIT $3 OFFSET $4`,
     [collegeId, gradeLevel, limit, offset]
   );

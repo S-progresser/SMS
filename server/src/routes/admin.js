@@ -190,7 +190,7 @@ router.get('/users', asyncHandler(async (req, res) => {
        LEFT JOIN faculty_profiles fp ON fp.user_id=u.id
        LEFT JOIN colleges c ON c.id=u.college_id
      WHERE ($1::bigint IS NULL OR u.college_id=$1)
-     ORDER BY u.created_at DESC LIMIT $2 OFFSET $3`,
+     ORDER BY u.created_at DESC, u.id LIMIT $2 OFFSET $3`,
     [req.user.collegeId, limit, offset]
   );
   const count = await query(
@@ -225,7 +225,7 @@ router.get('/students', asyncHandler(async (req, res) => {
      WHERE u.role='student' AND u.is_active=TRUE
        AND ($1::bigint IS NULL OR u.college_id=$1)
        AND ($2::smallint IS NULL OR sp.grade_level=$2)
-     ORDER BY sp.grade_level NULLS LAST,u.full_name
+     ORDER BY sp.grade_level NULLS LAST,u.full_name,u.id
      LIMIT $3 OFFSET $4`,
     [collegeId, gradeLevel || null, limit, offset]
   );
@@ -726,8 +726,8 @@ router.get('/service-registration', asyncHandler(async (req, res) => {
        JOIN student_profiles sp ON sp.user_id=u.id
        JOIN colleges c ON c.id=r.college_id
        WHERE ($1::bigint IS NULL OR r.college_id=$1)
-       ORDER BY r.created_at DESC LIMIT 200`,
-      [req.user.collegeId]
+       ORDER BY r.created_at DESC,r.id LIMIT $2`,
+      [req.user.collegeId, req.query.all === 'true' ? null : 200]
     ),
     query(
       `SELECT id,name FROM colleges
