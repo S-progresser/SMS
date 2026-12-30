@@ -62,3 +62,19 @@ test('foreign sections and marks require both faculty ownership and college memb
     assert.equal((await call('faculty','faculty/' + path)).status, 404);
   }
 });
+
+test('status changes reject self-disable and cannot update a foreign account', async t => {
+  const call = await client(t, (sql, args) => {
+    assert.match(sql, /WHERE id=\$2 AND \(\$3::bigint IS NULL OR college_id=\$3\)/);
+    assert.equal(args[2], 7);
+    const local = args[1] === 17;
+    return { rowCount: local ? 1 : 0, rows: local ? [{ id:17, isActive:args[0] }] : [] };
+  });
+  assert.equal((await call('admin','admin/users/12/status',{isActive:false})).status, 400);
+  for (const isActive of [true,false]) {
+    assert.equal((await call('admin','admin/users/18/status',{isActive})).status, 404);
+    const response = await call('admin','admin/users/17/status',{isActive});
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).user.isActive, isActive);
+  }
+});

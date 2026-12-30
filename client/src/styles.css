@@ -262,10 +262,12 @@ input:focus, select:focus, textarea:focus { border-color: #8792ed; box-shadow: 0
 .icon-soft { width: 33px; height: 33px; display: grid; place-items: center; border-radius: 9px; }
 .icon-soft.blue { color: #5381d2; background: #eef5ff; }
 .attendance-tools { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: center; justify-content: space-between; margin: 0 0 8px; padding: 0 1px; color: var(--muted); font-size: 12px; }
-.account-status { display: grid; justify-items: start; gap: 4px; }
-.account-status .status-pill { border: 0; cursor: pointer; }
-.account-status .status-pill:disabled { opacity: .65; cursor: wait; }
-.account-status .field-error { max-width: 140px; }
+.account-status { display: flex; align-items: center; gap: 10px; }
+.account-dialog { width: min(420px, 92vw); padding: 22px; border: 1px solid var(--line); border-radius: 16px; color: var(--ink); white-space: normal; overflow-wrap: anywhere; }
+.account-dialog::backdrop { background: #20233b80; }
+.account-dialog h2 { margin: 0; font-size: 18px; }
+.account-dialog p { margin: 12px 0 20px; }
+
 .marks-layout { display: grid; grid-template-columns: minmax(0,1.6fr) minmax(270px,.75fr); gap: 16px; align-items: start; }
 .assessment-list { display: grid; gap: 7px; }
 .assessment-row { display: flex; gap: 12px; align-items: center; width: 100%; padding: 10px; border: 1px solid var(--line); border-radius: 7px; background: #fff; text-align: left; }

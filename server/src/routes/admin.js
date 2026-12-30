@@ -603,7 +603,7 @@ router.post('/fees', asyncHandler(async (req, res) => {
   const input = validate(z.object({
     departmentId: z.coerce.number().int().positive(), termId: z.coerce.number().int().positive(),
     amount: z.coerce.number().nonnegative().max(999999999),
-    currency: currencyInput.default('USD'), dueDate: z.string().date()
+    currency: currencyInput.default('INR'), dueDate: z.string().date()
   }), req.body);
   const client = await pool.connect();
   let result;

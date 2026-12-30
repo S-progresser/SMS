@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import Papa from 'papaparse';
 import { QRCodeSVG } from 'qrcode.react';
 import { createDemoSession, demoLogin, demoRequest, isDemoToken } from './demoWorkspace.js';
@@ -779,7 +779,7 @@ function People({ data, user, token, onRefresh }) {
     return request('/admin/users',{method:'POST',token,body});
   }
   return <div className="people-layout"><div className="people-main">
-    <section className="panel"><PanelHeading title="People" description={`${(data.users || []).length} accounts shown`} /><DataTable rows={data.users || []} columns={[['id','Account ID'],['fullName','Name'],['email','Email'],['role','Role'],['collegeName','College'],['externalId','Campus ID'],['isActive','Status']]} formatters={{ role:(v)=>capitalize(v), isActive:(v,row)=><AccountStatus user={row} token={token} onRefresh={onRefresh}/> }} empty="No accounts yet." /></section>
+    <section className="panel"><PanelHeading title="People" description={`${(data.users || []).length} accounts shown`} /><DataTable rows={data.users || []} columns={[['id','Account ID'],['fullName','Name'],['email','Email'],['role','Role'],['collegeName','College'],['externalId','Campus ID'],['isActive','Status']]} formatters={{ role:(v)=>capitalize(v), isActive:(v,row)=><AccountStatus self={Number(row.id) === Number(user.id)} user={row} token={token} onRefresh={onRefresh}/> }} empty="No accounts yet." /></section>
     <section className="panel import-panel"><div className="panel-heading"><div><h2>Import students</h2><p>CSV headers are mapped automatically; unrecognized fields are retained. Up to 20,000 rows and 20 MB.</p></div><span className="import-tag">CSV</span></div>
       <p className="csv-columns">Required: unique email, student name, student ID · Optional: class/grade 1–12 · Other columns are retained</p>
       <form className="import-form" onSubmit={importCsv}>
@@ -815,15 +815,41 @@ function People({ data, user, token, onRefresh }) {
   ]} submit="Create account" /></div>;
 }
 
-function AccountStatus({ user, token, onRefresh }) {
-  const [busy,setBusy]=useState(false);
-  const [error,setError]=useState('');
-  async function toggle() {
-    setBusy(true);setError('');
-    try { await request(`/admin/users/${user.id}/status`,{method:'PATCH',token,body:{isActive:!user.isActive}});onRefresh('Account status updated'); }
-    catch(reason){setError(reason.message);}finally{setBusy(false);}
+function AccountStatus({ user, self, token, onRefresh }) {
+  const dialog = useRef(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const action = user.isActive ? 'Disable' : 'Enable';
+  const demo = isDemoToken(token);
+  async function confirm() {
+    if (self || demo || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      await request(`/admin/users/${user.id}/status`, {
+        method: 'PATCH', token, body: { isActive: !user.isActive }
+      });
+      dialog.current?.close();
+      onRefresh('Account status updated');
+    } catch (reason) { setError(reason.message); }
+    finally { setBusy(false); }
   }
-  return <span className="account-status"><button className={`status-pill ${user.isActive?'positive':'negative'}`} disabled={busy} onClick={toggle}>{busy?'Saving…':user.isActive?'Active · Disable':'Inactive · Enable'}</button>{error&&<small className="field-error">{error}</small>}</span>;
+  return <div className="account-status">
+    <span className={`status-pill ${user.isActive ? 'positive' : 'negative'}`}>{user.isActive ? 'Active' : 'Inactive'}</span>
+    {self ? <small>Your account</small> : <button className="button button-secondary button-small"
+      disabled={demo || busy} aria-label={action + ' ' + user.email}
+      onClick={() => { setError(''); dialog.current.showModal(); }}>{action}</button>}
+    <dialog className="account-dialog" ref={dialog} aria-labelledby={'confirm-' + user.id}
+      onCancel={event => { if (busy) event.preventDefault(); }}>
+      <h2 id={'confirm-' + user.id}>{action} {user.fullName}?</h2>
+      <p>{user.email} {user.isActive ? 'will lose access to the workspace.' : 'will be able to sign in again.'}</p>
+      {error && <p className="field-error" role="alert">{error}</p>}
+      <div className="form-actions">
+        <button className="button button-secondary" disabled={busy} onClick={() => dialog.current.close()}>Cancel</button>
+        <button className="button button-primary" disabled={busy} onClick={confirm}>{busy ? 'Saving�' : action}</button>
+      </div>
+    </dialog>
+  </div>;
 }
 
 function Offerings({ data, token, onRefresh }) {
@@ -866,7 +892,7 @@ function FeesAndExams({ data, user, token, onRefresh }) {
           {name:'departmentId',label:'Department',type:'select',options:(data.departments||[]).map((item)=>[item.id,item.name]),required:true},
           {name:'termId',label:'Term',type:'select',options:(data.terms||[]).map((item)=>[item.id,item.name]),required:true},
           {name:'amount',label:'Amount',type:'number',min:0,step:'0.01',required:true},
-          {name:'currency',label:'Currency',defaultValue:'USD',required:true},
+          {name:'currency',label:'Currency',defaultValue:'INR',required:true},
           {name:'dueDate',label:'Due date',type:'date',required:true}
         ]} submit="Add fees" compact />
         {showTerm ? <FormPanel title="Create academic term" description="Define term dates." onSubmit={createTerm} onRefresh={()=>{}} fields={[
@@ -1290,7 +1316,7 @@ function Loading() {
 
 function initials(s='') { return s.trim().split(/\s+/).slice(0,2).map((part)=>part[0]||'').join('').toUpperCase()||'U'; }
 function capitalize(value='') { return String(value).replaceAll('_',' ').replace(/\b\w/g,(char)=>char.toUpperCase()); }
-function money(value,currency='USD') { return new Intl.NumberFormat(undefined,{style:'currency',currency:currency||'USD',maximumFractionDigits:2}).format(Number(value)||0); }
+function money(value,currency='INR') { return new Intl.NumberFormat(undefined,{style:'currency',currency:currency||'INR',maximumFractionDigits:2}).format(Number(value)||0); }
 function greenTone(value) { return value>=75?'green':value>=50?'amber':'rose'; }
 function pageTitle(page,role) {
   const labels={overview:role==='student'?'Welcome back':role==='faculty'?'Good morning':'Campus overview',colleges:'Colleges & campuses',students:'Student records',departments:'Academic departments',courses:'Course catalog',users:'People & accounts',offerings:'Course sections',fees:role==='student'?'My fees':'Fees & examinations',announcements:'Campus announcements',attendance:role==='student'?'Attendance overview':'Daily attendance',marks:'Assessments & marks',materials:'Study materials',analytics:'Student analytics',exams:'Exam schedule',grades:role==='student'?'Course marks & GPA':'Grades & GPA','service-registration':'Student Service Registration',assistant:'Student records assistant'};
