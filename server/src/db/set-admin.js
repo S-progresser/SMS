@@ -1,8 +1,8 @@
 import bcrypt from 'bcryptjs';
-import { emailSchema, passwordSchema } from '../lib/validation.js';
+import { accountEmailSchema, passwordSchema } from '../lib/validation.js';
 import { pool } from './pool.js';
 
-const emailResult = emailSchema.safeParse(process.env.ADMIN_EMAIL);
+const emailResult = accountEmailSchema.safeParse(process.env.ADMIN_EMAIL);
 const passwordResult = passwordSchema.safeParse(process.env.ADMIN_PASSWORD);
 
 if (!emailResult.success || !passwordResult.success) {

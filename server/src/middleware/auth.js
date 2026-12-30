@@ -1,3 +1,4 @@
+import { isDemoEmail } from '../lib/validation.js';
 import jwt from 'jsonwebtoken';
 import { query } from '../db/pool.js';
 import { asyncHandler, HttpError } from '../lib/errors.js';
@@ -20,7 +21,7 @@ export const requireAuth = asyncHandler(async (req, res, next) => {
      WHERE u.id=$1 AND u.is_active=TRUE`,
     [claims.sub]
   );
-  if (!result.rowCount) throw new HttpError(401, 'ACCOUNT_UNAVAILABLE', 'The account is inactive or unavailable');
+  if (!result.rowCount || isDemoEmail(result.rows[0].email)) throw new HttpError(401, 'ACCOUNT_UNAVAILABLE', 'The account is inactive or unavailable');
   req.user = {
     ...result.rows[0],
     id: Number(result.rows[0].id),

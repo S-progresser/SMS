@@ -99,3 +99,53 @@ test('student login is role-scoped and temporary passwords block portal access',
   assert.equal(regularLogin.status, 200);
   assert.equal((await regularLogin.json()).user.role, 'admin');
 });
+
+test('public demo identities, passwords and sessions cannot authorize database access', async t => {
+  const { default: jwt } = await import('jsonwebtoken');
+  const { demoLogin } = await import('../../client/src/demoWorkspace.js');
+  const { accountEmailSchema, passwordSchema } = await import('../src/lib/validation.js');
+  const app = express();
+  app.use(express.json());
+  app.use('/auth', authRouter);
+  app.use(errorHandler);
+  const server = app.listen(0, '127.0.0.1');
+  t.after(() => server.close());
+  await once(server, 'listening');
+  const base = 'http://127.0.0.1:' + server.address().port + '/auth';
+  const real = 'someone@example.edu';
+  let email = real;
+  const token = jwt.sign({ sub: '17' }, process.env.JWT_SECRET, { expiresIn: '20m' });
+  const db = t.mock.method(pool, 'query', async sql => {
+    assert.match(sql, /WHERE u.id=\$1 AND u.is_active=TRUE/);
+    return { rowCount: 1, rows: [{ id: 17, email, role: 'admin' }] };
+  });
+  t.mock.method(pool, 'connect', () => assert.fail('Unexpected database transaction'));
+  const post = (path, body) => fetch(base + path, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+    body: JSON.stringify(body)
+  });
+  const me = value => fetch(base + '/me', { headers: { Authorization: 'Bearer ' + value } });
+  for (const role of ['admin', 'faculty', 'student']) {
+    email = role + '@college.example';
+    const password = role[0].toUpperCase() + role.slice(1) + 'Demo123!';
+    const local = demoLogin(email, password);
+    assert.equal(local.user.role, role);
+    assert.equal(accountEmailSchema.safeParse(email.toUpperCase()).success, false);
+    assert.equal(passwordSchema.safeParse(password).success, false);
+    const before = db.mock.callCount();
+    for (const path of ['/login', '/student/login']) {
+      for (const body of [{ email, password }, { email: real, password },
+        { email: email.toUpperCase(), password: 'DifferentPassword!' }]) {
+        assert.equal((await post(path, body)).status, 401);
+      }
+    }
+    assert.equal((await post('/password/reset', { token: 'unused', password })).status, 400);
+    assert.equal((await post('/password/forgot', { email })).status, 400);
+    assert.equal((await me(local.token)).status, 401);
+    assert.equal(db.mock.callCount(), before);
+    assert.equal((await me(token)).status, 401);
+    email = real;
+    assert.equal((await me(token)).status, 200);
+    assert.equal((await post('/password/change', { currentPassword: 'old', password })).status, 400);
+  }
+});

@@ -3,14 +3,14 @@ import bcrypt from 'bcryptjs';
 import { randomBytes } from 'node:crypto';
 import { pool, query } from '../db/pool.js';
 import { asyncHandler, HttpError } from '../lib/errors.js';
-import { emailSchema, pagination, safeText, validate, z } from '../lib/validation.js';
+import { accountEmailSchema, pagination, safeText, validate, z } from '../lib/validation.js';
 import { mapStudentCsvRow, studentImportBatchSchema } from '../lib/student-import.js';
 
 const router = Router();
 const optionalId = z.preprocess((value) => value === '' || value === null ? undefined : value,
   z.coerce.number().int().positive().optional());
 const userInput = z.object({
-  email: emailSchema,
+  email: accountEmailSchema,
   name: safeText(160),
   role: z.enum(['admin', 'faculty', 'student']),
   collegeId: optionalId,
@@ -25,7 +25,7 @@ const userInput = z.object({
   if (data.role === 'faculty' && !data.departmentId) ctx.addIssue({ code: 'custom', path: ['departmentId'], message: 'Department is required for faculty' });
 });
 const importedStudentInput = z.object({
-  email: emailSchema,
+  email: accountEmailSchema,
   name: safeText(160),
   studentNo: z.string().trim().min(1).max(40),
   gradeLevel: z.number().int().min(1).max(12).nullable(),
