@@ -210,6 +210,9 @@ router.get('/students', asyncHandler(async (req, res) => {
     gradeLevel: z.coerce.number().int().min(1).max(12).optional(),
     collegeId: optionalId
   }), req.query);
+  if (req.user.collegeId !== null && requestedCollegeId && requestedCollegeId !== req.user.collegeId) {
+    throw new HttpError(403, 'COLLEGE_FORBIDDEN', 'Only your own college is available');
+  }
   const collegeId = req.user.collegeId === null
     ? requestedCollegeId || null
     : req.user.collegeId;

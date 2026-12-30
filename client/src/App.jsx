@@ -78,7 +78,24 @@ function PasswordInput({ visibilityLabel = 'password', ...inputProps }) {
   );
 }
 
+// Vercel serves the same shell for the three role prefixes.
+function navigate(path) {
+  if (path === location.pathname + location.search) return;
+  history.pushState(null, '', path);
+  window.dispatchEvent(new Event('workspace-navigation'));
+}
+
 function App() {
+  const [, renderRoute] = useState(0);
+  useEffect(() => {
+    function update() { renderRoute(n => n + 1); }
+    window.addEventListener('popstate', update);
+    window.addEventListener('workspace-navigation', update);
+    return () => {
+      window.removeEventListener('popstate', update);
+      window.removeEventListener('workspace-navigation', update);
+    };
+  }, []);
   const studentPortal = location.pathname.replace(/\/+$/, '') === '/student/login';
   const [token, setToken] = useState(() => sessionStorage.getItem('cms_token'));
   const [user, setUser] = useState(() => {
@@ -107,6 +124,7 @@ function App() {
     setUser(result.user);
   };
   const onLogout = () => {
+    history.replaceState(null, '', '/');
     sessionStorage.removeItem('cms_token');
     sessionStorage.removeItem('cms_user');
     setToken(null);
@@ -119,11 +137,12 @@ function App() {
   if (!token || !user || wrongStudentSession) {
     return <Login onLogin={onLogin} studentOnly={studentPortal} currentRoleMismatch={Boolean(wrongStudentSession)} />;
   }
-  return <Workspace token={token} user={user} setUser={setUser} onLogout={onLogout} />;
+  return <Workspace key={location.pathname + location.search} token={token} user={user} setUser={setUser} onLogout={onLogout} />;
 }
 
 function Login({ onLogin, studentOnly = false, currentRoleMismatch = false }) {
-  const [mode, setMode] = useState('login');
+  const mode = new URLSearchParams(location.search).has('forgot') ? 'forgot' : 'login';
+  const setMode = next => navigate(location.pathname + (next === 'forgot' ? '?forgot' : ''));
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [message, setMessage] = useState('');
@@ -240,10 +259,17 @@ function Workspace({ token, user, setUser, onLogout }) {
   const navigation = user.role === 'admin'
     ? [...navByRole.admin, ...(user.collegeId === null ? [['colleges', 'Colleges', BookOpen]] : [])]
     : navByRole[user.role] || navByRole.student;
-  const [page, setPage] = useState('overview');
-  const [courseFilter, setCourseFilter] = useState(null);
+  const [, role, view, ...rest] = location.pathname.replace(/\/+$/, '').split('/');
+  const allowed = role === user.role && !rest.length && navigation.some(([key]) => key === view);
+  const page = allowed ? view : 'overview';
+  const params = new URLSearchParams(allowed ? location.search : '');
+  const section = params.get('section');
+  const selectedOffering = user.role === 'faculty' && /^\d+$/.test(section) ? section : '';
   const [data, setData] = useState({});
-  const [selectedOffering, setSelectedOffering] = useState('');
+  const courseFilter = data.courseFilter;
+  useEffect(() => {
+    if (!allowed) history.replaceState(null, '', `/${user.role}/overview`);
+  }, [allowed, user.role]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -305,7 +331,7 @@ function Workspace({ token, user, setUser, onLogout }) {
         } else {
         const offerings = await request('/faculty/offerings', { token });
         next.offerings = offerings.data;
-        const currentId = selectedOffering || offerings.data[0]?.id;
+        const currentId = offerings.data.find(item => String(item.id) === selectedOffering)?.id ?? offerings.data[0]?.id;
         if (currentId) {
           next.selectedOffering = Number(currentId);
           if (page === 'attendance' || page === 'marks' || page === 'materials') {
@@ -327,15 +353,23 @@ function Workspace({ token, user, setUser, onLogout }) {
         else if (page === 'service-registration') next = await request('/student/service-registration', { token });
         else if (page === 'announcements') next = await request('/student/announcements', { token });
       }
+      const course = new URLSearchParams(location.search).get('course');
+      if (user.role === 'student' && course && ['materials','attendance','grades'].includes(page)) {
+        const dashboard = await request('/student/dashboard', { token });
+        next.courseFilter = dashboard.attendance.find(row => String(row.id) === course);
+      }
       setData(next);
-      if (user.role === 'faculty' && !selectedOffering && next.offerings?.length) setSelectedOffering(String(next.offerings[0].id));
     } catch (reason) { setError(reason.message); }
     finally { setLoading(false); }
   }, [token, user.role, user.collegeId, user.mustChangePassword, page, selectedOffering, refreshKey]);
 
   useEffect(() => { load(); }, [load]);
   const refresh = (message) => { setNotice(message); setRefreshKey((key) => key + 1); window.setTimeout(() => setNotice(''), 3500); };
-  const changePage = (nextPage, course = null) => { if (nextPage !== page) setData({}); setCourseFilter(course); setPage(nextPage); setMobileNav(false); };
+  const changePage = (nextPage, course = null) => {
+    const query = course ? '?course=' + course.id : selectedOffering ? '?section=' + selectedOffering : '';
+    navigate('/' + user.role + '/' + nextPage + query);
+    setMobileNav(false);
+  };
 
   return (
     <div className="app-shell">
@@ -367,7 +401,7 @@ function Workspace({ token, user, setUser, onLogout }) {
           {isDemoToken(token) && <div className="demo-mode-banner" role="status"><ShieldCheck size={17} /> <span><strong>Read-only demo</strong> · You are viewing fictional campus data. Changes are disabled.</span><button type="button" onClick={onLogout}>Switch role</button></div>}
           <div className="page-heading">
             <div><div className="eyebrow">{user.role === 'admin' ? 'CAMPUS ADMINISTRATION' : user.role === 'faculty' ? 'TEACHING WORKSPACE' : 'STUDENT PORTAL'}</div><h1>{pageTitle(page, user.role)}</h1><p>{pageSubtitle(page, user.role)}</p></div>
-            {user.role === 'faculty' && data.offerings?.length > 0 && <label className="offering-select"><span>Course section</span><select value={selectedOffering || data.offerings[0].id} onChange={(e) => setSelectedOffering(e.target.value)}>{data.offerings.map((item) => <option key={item.id} value={item.id}>{item.code} · {item.section}</option>)}</select><ChevronDown size={15} /></label>}
+            {user.role === 'faculty' && data.offerings?.length > 0 && <label className="offering-select"><span>Course section</span><select value={data.selectedOffering} onChange={e => navigate(location.pathname + '?section=' + e.target.value)}>{data.offerings.map((item) => <option key={item.id} value={item.id}>{item.code} · {item.section}</option>)}</select><ChevronDown size={15} /></label>}
           </div>
           {user.mustChangePassword && <ChangePassword token={token} user={user} setUser={setUser} />}
           {notice && <div className="toast"><Check size={17} />{notice}</div>}
@@ -813,7 +847,9 @@ function Offerings({ data, token, onRefresh }) {
 }
 
 function FeesAndExams({ data, user, token, onRefresh }) {
-  const [tab, setTab] = useState('fees');
+  const requested = new URLSearchParams(location.search).get('tab');
+  const tab = ['payments', 'exams'].includes(requested) ? requested : 'fees';
+  const setTab = value => navigate('/admin/fees' + (value === 'fees' ? '' : '?tab=' + value));
   const [showTerm, setShowTerm] = useState(false);
   const [termError, setTermError] = useState('');
   const globalAdmin = user.collegeId === null;
