@@ -189,12 +189,13 @@ input:focus, select:focus, textarea:focus { border-color: #8792ed; box-shadow: 0
 .page-footer span:last-child { display: inline-flex; align-items: center; gap: 5px; }
 .loading-state { min-height: 260px; display: flex; align-items: center; justify-content: center; gap: 10px; color: var(--muted); font-size: 12px; }
 .loader { width: 17px; height: 17px; border: 2px solid #e6e9f4; border-top-color: #6776df; border-radius: 50%; animation: spin .75s linear infinite; }
-.security-banner { display: flex; justify-content: space-between; align-items: flex-start; gap: 15px; padding: 14px; margin: 0 0 17px; border-radius: 9px; border: 1px solid #f4e3bf; background: #fffaf0; }
+.security-banner { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 15px; padding: 14px; margin: 0 0 17px; border-radius: 9px; border: 1px solid #f4e3bf; background: #fffaf0; }
 .security-banner > div:first-child { display: flex; gap: 10px; color: #aa782d; }
 .security-banner strong { color: #815d22; font-size: 12px; }
 .security-banner p { margin: 4px 0 0; color: #a78d61; font-size: 12px; }
-.inline-password { flex: 1; max-width: 650px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.inline-password .password-input-wrap { flex: 0 0 180px; }
+.inline-password { flex: 1 1 640px; max-width: 650px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.inline-password .password-input-wrap { flex: 1 1 180px; }
+.inline-password .password-input-wrap + .password-input-wrap { flex-basis: 300px; }
 .people-layout { display: grid; grid-template-columns: minmax(0,1.55fr) minmax(285px,.8fr); gap: 16px; align-items: start; }
 .people-main, .operations-list, .marks-main, .assistant-details div, .receipt-details div, .identity-copy { min-width: 0; }
 .people-main > .panel, .marks-main > .panel, .three-stats { margin-bottom: 16px; }
@@ -260,7 +261,7 @@ input:focus, select:focus, textarea:focus { border-color: #8792ed; box-shadow: 0
 .form-actions { display: flex; justify-content: space-between; align-items: center; margin-top: 14px; color: var(--muted); font-size: 12px; }
 .icon-soft { width: 33px; height: 33px; display: grid; place-items: center; border-radius: 9px; }
 .icon-soft.blue { color: #5381d2; background: #eef5ff; }
-.attendance-tools { display: flex; align-items: center; justify-content: space-between; margin: 0 0 8px; padding: 0 1px; color: var(--muted); font-size: 12px; }
+.attendance-tools { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: center; justify-content: space-between; margin: 0 0 8px; padding: 0 1px; color: var(--muted); font-size: 12px; }
 .account-status { display: grid; justify-items: start; gap: 4px; }
 .account-status .status-pill { border: 0; cursor: pointer; }
 .account-status .status-pill:disabled { opacity: .65; cursor: wait; }
@@ -535,7 +536,7 @@ input:focus, select:focus, textarea:focus { border-color: #8792ed; box-shadow: 0
   .panel-heading-tabs, .student-courses .course-section-heading { align-items: flex-start; flex-direction: column; }
   .quick-links, .resource-grid, .course-cards, .enroll-form, .assistant-search, .assistant-details { grid-template-columns: 1fr; }
   .quick-link p { font-size: 14px; }
-  .attendance-controls, .security-banner { flex-wrap: wrap; }
+  .attendance-controls { flex-wrap: wrap; }
   .attendance-controls label { flex: 1; min-width: 130px; }
   .attendance-default { margin-left: 0; width: 100%; }
   .attendance-summary { flex-wrap: wrap; gap: 13px; }
@@ -553,8 +554,10 @@ input:focus, select:focus, textarea:focus { border-color: #8792ed; box-shadow: 0
   .login-card .form-stack { gap: 12px; }
   .reset-card { padding: 25px 20px; }
   .toast { left: 13px; right: 13px; top: 66px; justify-content: center; }
-  .inline-password { flex-basis: 100%; }
-  .inline-password .password-input-wrap { flex: 1; min-width: 150px; }
+  .attendance-tools { flex-direction: column; align-items: flex-start; }
+  .roster-filters { flex-direction: column; }
+  .roster-filters label { min-width: 0; }
+  .inline-password { display: grid; grid-template-columns: minmax(0, 1fr); }
   .import-form { align-items: stretch; flex-direction: column; }
   .segmented button { flex: 1; }
   .identity-copy { flex: 1 1 calc(100% - 64px); }
