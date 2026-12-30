@@ -28,11 +28,11 @@ annual student service registration settings and requests.
    `http://localhost:4000/api`.
 
 The seed command is idempotent. It inserts sample departments, courses, and an
-academic term. To also add local-only demo faculty/student accounts and a sample
-section, set `SEED_DEMO_DATA=true` before seeding. Those demo accounts use
-published sample passwords and must never be enabled in production. Login as the
-configured admin email and password; do not use example credentials in a
-deployed environment.
+academic term. Demo sessions use local fixtures only. The seed ignores
+`SEED_DEMO_DATA`. Use a unique admin address and a private password.
+Before deployment, run `server/src/db/check-demo-accounts.sql` with a read-only
+connection. Verify a separate working administrator exists before blocking
+legacy demo identities. Review matches manually before taking any action.
 
 Attendance percentages exclude excused sessions; a shortage warning starts only
 after a subject has attendance records and its percentage is below 75%. GPA
@@ -113,11 +113,11 @@ Example login:
 POST /api/auth/login
 Content-Type: application/json
 
-{"email":"admin@college.example","password":"<configured admin password>"}
+{"email":"administrator@example.edu","password":"<configured admin password>"}
 ```
 
 ```json
-{"token":"<20-minute JWT>","user":{"id":1,"email":"admin@college.example","fullName":"System Administrator","role":"admin","departmentId":null,"mustChangePassword":false}}
+{"token":"<20-minute JWT>","user":{"id":1,"email":"administrator@example.edu","fullName":"System Administrator","role":"admin","departmentId":null,"mustChangePassword":false}}
 ```
 
 ## 3. Backend implementation
@@ -169,4 +169,4 @@ active admin; it will not promote another role or reactivate a disabled account.
 The admin must change the password after signing in. Open the deployed site from
 the other system and sign in with the email and password supplied to the
 command. Verify `DATABASE_URL` targets the intended production database before
-running it; leave `SEED_DEMO_DATA` disabled in production.
+running it.

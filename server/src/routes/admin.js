@@ -3,14 +3,14 @@ import bcrypt from 'bcryptjs';
 import { randomBytes } from 'node:crypto';
 import { pool, query } from '../db/pool.js';
 import { asyncHandler, HttpError } from '../lib/errors.js';
-import { emailSchema, pagination, safeText, validate, z } from '../lib/validation.js';
+import { accountEmailSchema, pagination, safeText, validate, z } from '../lib/validation.js';
 import { mapStudentCsvRow, studentImportBatchSchema } from '../lib/student-import.js';
 
 const router = Router();
 const optionalId = z.preprocess((value) => value === '' || value === null ? undefined : value,
   z.coerce.number().int().positive().optional());
 const userInput = z.object({
-  email: emailSchema,
+  email: accountEmailSchema,
   name: safeText(160),
   role: z.enum(['admin', 'faculty', 'student']),
   collegeId: optionalId,
@@ -25,7 +25,7 @@ const userInput = z.object({
   if (data.role === 'faculty' && !data.departmentId) ctx.addIssue({ code: 'custom', path: ['departmentId'], message: 'Department is required for faculty' });
 });
 const importedStudentInput = z.object({
-  email: emailSchema,
+  email: accountEmailSchema,
   name: safeText(160),
   studentNo: z.string().trim().min(1).max(40),
   gradeLevel: z.number().int().min(1).max(12).nullable(),
@@ -190,7 +190,7 @@ router.get('/users', asyncHandler(async (req, res) => {
        LEFT JOIN faculty_profiles fp ON fp.user_id=u.id
        LEFT JOIN colleges c ON c.id=u.college_id
      WHERE ($1::bigint IS NULL OR u.college_id=$1)
-     ORDER BY u.created_at DESC LIMIT $2 OFFSET $3`,
+     ORDER BY u.created_at DESC, u.id LIMIT $2 OFFSET $3`,
     [req.user.collegeId, limit, offset]
   );
   const count = await query(
@@ -210,6 +210,9 @@ router.get('/students', asyncHandler(async (req, res) => {
     gradeLevel: z.coerce.number().int().min(1).max(12).optional(),
     collegeId: optionalId
   }), req.query);
+  if (req.user.collegeId !== null && requestedCollegeId && requestedCollegeId !== req.user.collegeId) {
+    throw new HttpError(403, 'COLLEGE_FORBIDDEN', 'Only your own college is available');
+  }
   const collegeId = req.user.collegeId === null
     ? requestedCollegeId || null
     : req.user.collegeId;
@@ -222,7 +225,7 @@ router.get('/students', asyncHandler(async (req, res) => {
      WHERE u.role='student' AND u.is_active=TRUE
        AND ($1::bigint IS NULL OR u.college_id=$1)
        AND ($2::smallint IS NULL OR sp.grade_level=$2)
-     ORDER BY sp.grade_level NULLS LAST,u.full_name
+     ORDER BY sp.grade_level NULLS LAST,u.full_name,u.id
      LIMIT $3 OFFSET $4`,
     [collegeId, gradeLevel || null, limit, offset]
   );
@@ -600,7 +603,7 @@ router.post('/fees', asyncHandler(async (req, res) => {
   const input = validate(z.object({
     departmentId: z.coerce.number().int().positive(), termId: z.coerce.number().int().positive(),
     amount: z.coerce.number().nonnegative().max(999999999),
-    currency: currencyInput.default('USD'), dueDate: z.string().date()
+    currency: currencyInput.default('INR'), dueDate: z.string().date()
   }), req.body);
   const client = await pool.connect();
   let result;
@@ -723,8 +726,8 @@ router.get('/service-registration', asyncHandler(async (req, res) => {
        JOIN student_profiles sp ON sp.user_id=u.id
        JOIN colleges c ON c.id=r.college_id
        WHERE ($1::bigint IS NULL OR r.college_id=$1)
-       ORDER BY r.created_at DESC LIMIT 200`,
-      [req.user.collegeId]
+       ORDER BY r.created_at DESC,r.id LIMIT $2`,
+      [req.user.collegeId, req.query.all === 'true' ? null : 200]
     ),
     query(
       `SELECT id,name FROM colleges

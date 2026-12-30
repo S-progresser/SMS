@@ -3,7 +3,9 @@
   "buildCommand": "npm run build",
   "outputDirectory": "client/dist",
   "rewrites": [
-    { "source": "/student/login", "destination": "/" },
+    { "source": "/admin/:path*", "destination": "/index.html" },
+    { "source": "/faculty/:path*", "destination": "/index.html" },
+    { "source": "/student/:path*", "destination": "/index.html" },
     { "source": "/reset-password", "destination": "/" }
   ]
 }

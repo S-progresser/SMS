@@ -4,7 +4,7 @@ import jwt from 'jsonwebtoken';
 import { createHash, randomBytes } from 'node:crypto';
 import { query, pool } from '../db/pool.js';
 import { asyncHandler, HttpError } from '../lib/errors.js';
-import { emailSchema, passwordSchema, safeText, validate, z } from '../lib/validation.js';
+import { isDemoEmail, isDemoPassword, accountEmailSchema, emailSchema, passwordSchema, safeText, validate, z } from '../lib/validation.js';
 import { requireAuth } from '../middleware/auth.js';
 import { sendPasswordReset } from '../lib/mailer.js';
 
@@ -19,6 +19,9 @@ const publicUser = (row) => ({
 
 const login = (requiredRole = null) => asyncHandler(async (req, res) => {
   const { email, password } = validate(z.object({ email: emailSchema, password: z.string().min(1).max(128) }), req.body);
+  if (isDemoEmail(email) || isDemoPassword(password)) {
+    throw new HttpError(401, 'INVALID_CREDENTIALS', 'Email or password is incorrect');
+  }
   const result = await query(
     `SELECT u.*,c.name AS college_name FROM users u
      LEFT JOIN colleges c ON c.id=u.college_id
@@ -44,7 +47,7 @@ router.post('/password/change', requireAuth, asyncHandler(async (req, res) => {
     currentPassword: z.string().min(1).max(128), password: passwordSchema
   }), req.body);
   const found = await query('SELECT password_hash FROM users WHERE id=$1', [req.user.id]);
-  if (!found.rowCount || !(await bcrypt.compare(currentPassword, found.rows[0].password_hash))) {
+  if (isDemoPassword(currentPassword) || !found.rowCount || !(await bcrypt.compare(currentPassword, found.rows[0].password_hash))) {
     throw new HttpError(400, 'INVALID_PASSWORD', 'Current password is incorrect');
   }
   await query('UPDATE users SET password_hash=$1,must_change_password=FALSE,updated_at=now() WHERE id=$2',
@@ -53,7 +56,7 @@ router.post('/password/change', requireAuth, asyncHandler(async (req, res) => {
 }));
 
 router.post('/password/forgot', asyncHandler(async (req, res) => {
-  const { email } = validate(z.object({ email: emailSchema }), req.body);
+  const { email } = validate(z.object({ email: accountEmailSchema }), req.body);
   if (!process.env.SMTP_HOST) throw new HttpError(503, 'EMAIL_NOT_CONFIGURED', 'Password reset email is temporarily unavailable');
   const result = await query('SELECT id FROM users WHERE email=$1 AND is_active=TRUE', [email]);
   if (result.rowCount) {

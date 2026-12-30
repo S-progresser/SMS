@@ -1,4 +1,5 @@
-import { Fragment, useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useMemo, useState } from 'react';
+import { allPages, matchingRows, cellText, csvCell, tableCsv } from './table.js';
 import Papa from 'papaparse';
 import { QRCodeSVG } from 'qrcode.react';
 import { createDemoSession, demoLogin, demoRequest, isDemoToken } from './demoWorkspace.js';
@@ -51,7 +52,11 @@ async function request(path, { method = 'GET', body, token, headers = {} } = {})
   const result = response.status === 204 ? {} : await response.json().catch(() => {
     throw new Error('The campus API is unavailable. Start the API server or use the local demo preview.');
   });
-  if (!response.ok) throw new Error(result?.error?.message || 'Something went wrong. Please try again.');
+  if (!response.ok) {
+    const error = new Error(result?.error?.message || 'Something went wrong. Please try again.');
+    error.status = response.status;
+    throw error;
+  }
   return result;
 }
 
@@ -78,13 +83,31 @@ function PasswordInput({ visibilityLabel = 'password', ...inputProps }) {
   );
 }
 
+// Vercel serves the same shell for the three role prefixes.
+function navigate(path) {
+  if (path === location.pathname + location.search) return;
+  history.pushState(null, '', path);
+  window.dispatchEvent(new Event('workspace-navigation'));
+}
+
 function App() {
+  const [, renderRoute] = useState(0);
+  useEffect(() => {
+    function update() { renderRoute(n => n + 1); }
+    window.addEventListener('popstate', update);
+    window.addEventListener('workspace-navigation', update);
+    return () => {
+      window.removeEventListener('popstate', update);
+      window.removeEventListener('workspace-navigation', update);
+    };
+  }, []);
   const studentPortal = location.pathname.replace(/\/+$/, '') === '/student/login';
   const [token, setToken] = useState(() => sessionStorage.getItem('cms_token'));
   const [user, setUser] = useState(() => {
     try { return JSON.parse(sessionStorage.getItem('cms_user') || 'null'); } catch { return null; }
   });
   const [initializing, setInitializing] = useState(Boolean(token));
+  const [sessionError, setSessionError] = useState('');
   const resetToken = new URLSearchParams(location.search).get('token');
 
   useEffect(() => {
@@ -92,7 +115,11 @@ function App() {
     request('/auth/me', { token }).then(({ user: current }) => {
       setUser(current);
       sessionStorage.setItem('cms_user', JSON.stringify(current));
-    }).catch(() => {
+    }).catch(error => {
+      if (error.status !== 401 && error.status !== 403) {
+        setSessionError(error.message);
+        return;
+      }
       sessionStorage.removeItem('cms_token');
       sessionStorage.removeItem('cms_user');
       setToken(null);
@@ -107,6 +134,7 @@ function App() {
     setUser(result.user);
   };
   const onLogout = () => {
+    history.replaceState(null, '', '/');
     sessionStorage.removeItem('cms_token');
     sessionStorage.removeItem('cms_user');
     setToken(null);
@@ -115,15 +143,21 @@ function App() {
 
   if (initializing) return <div className="boot-screen"><div className="brand-mark"><GraduationCap /></div><p>Opening your campus workspace…</p></div>;
   if (resetToken) return <ResetPassword token={resetToken} returnPath={studentPortal ? '/student/login' : '/'} />;
+  if (sessionError) return <div className="boot-screen" role="alert">
+    <p>Unable to verify your session. {sessionError}</p>
+    <button className="button button-primary" onClick={() => location.reload()}>Try again</button>
+    <button className="text-button" onClick={() => { setSessionError(''); onLogout(); }}>Sign out</button>
+  </div>;
   const wrongStudentSession = studentPortal && token && user && user.role !== 'student';
   if (!token || !user || wrongStudentSession) {
     return <Login onLogin={onLogin} studentOnly={studentPortal} currentRoleMismatch={Boolean(wrongStudentSession)} />;
   }
-  return <Workspace token={token} user={user} setUser={setUser} onLogout={onLogout} />;
+  return <Workspace key={location.pathname + location.search} token={token} user={user} setUser={setUser} onLogout={onLogout} />;
 }
 
 function Login({ onLogin, studentOnly = false, currentRoleMismatch = false }) {
-  const [mode, setMode] = useState('login');
+  const mode = new URLSearchParams(location.search).has('forgot') ? 'forgot' : 'login';
+  const setMode = next => navigate(location.pathname + (next === 'forgot' ? '?forgot' : ''));
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [message, setMessage] = useState('');
@@ -236,14 +270,29 @@ function ResetPassword({ token, returnPath }) {
   </div></main>;
 }
 
+function loadDirectory(path, token, params = new URLSearchParams()) {
+  return allPages(page => {
+    params.set('page', String(page));
+    params.set('limit', '100');
+    return request(path + '?' + params, { token });
+  });
+}
+
 function Workspace({ token, user, setUser, onLogout }) {
   const navigation = user.role === 'admin'
     ? [...navByRole.admin, ...(user.collegeId === null ? [['colleges', 'Colleges', BookOpen]] : [])]
     : navByRole[user.role] || navByRole.student;
-  const [page, setPage] = useState('overview');
-  const [courseFilter, setCourseFilter] = useState(null);
+  const [, role, view, ...rest] = location.pathname.replace(/\/+$/, '').split('/');
+  const allowed = role === user.role && !rest.length && navigation.some(([key]) => key === view);
+  const page = allowed ? view : 'overview';
+  const params = new URLSearchParams(allowed ? location.search : '');
+  const section = params.get('section');
+  const selectedOffering = user.role === 'faculty' && /^\d+$/.test(section) ? section : '';
   const [data, setData] = useState({});
-  const [selectedOffering, setSelectedOffering] = useState('');
+  const courseFilter = data.courseFilter;
+  useEffect(() => {
+    if (!allowed) history.replaceState(null, '', `/${user.role}/overview`);
+  }, [allowed, user.role]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -277,13 +326,13 @@ function Workspace({ token, user, setUser, onLogout }) {
           next = { courses: courses.data, departments: departments.data };
         } else if (page === 'users') {
           const [users, departments, colleges] = await Promise.all([
-            request('/admin/users?limit=100', { token }), request('/admin/departments', { token }), request('/admin/colleges', { token })
+            loadDirectory('/admin/users', token), request('/admin/departments', { token }), request('/admin/colleges', { token })
           ]);
           next = { users: users.data, departments: departments.data, colleges: colleges.data };
         } else if (page === 'offerings') {
           const [offerings, courses, terms, users] = await Promise.all([
             request('/admin/offerings', { token }), request('/admin/courses', { token }),
-            request('/admin/terms', { token }), request('/admin/users?limit=100', { token })
+            request('/admin/terms', { token }), loadDirectory('/admin/users', token)
           ]);
           next = { offerings: offerings.data, courses: courses.data, terms: terms.data, faculty: users.data.filter((person) => person.role === 'faculty'), students: users.data.filter((person) => person.role === 'student') };
         } else if (page === 'fees') {
@@ -298,14 +347,14 @@ function Workspace({ token, user, setUser, onLogout }) {
             request('/admin/announcements', { token }), request('/admin/departments', { token }), request('/admin/colleges', { token })
           ]);
           next = { announcements: announcements.data, departments: departments.data, colleges: colleges.data };
-        } else if (page === 'service-registration') next = await request('/admin/service-registration', { token });
+        } else if (page === 'service-registration') next = await request('/admin/service-registration?all=true', { token });
       } else if (user.role === 'faculty') {
         if (page === 'students' || page === 'assistant') {
           next = {};
         } else {
         const offerings = await request('/faculty/offerings', { token });
         next.offerings = offerings.data;
-        const currentId = selectedOffering || offerings.data[0]?.id;
+        const currentId = offerings.data.find(item => String(item.id) === selectedOffering)?.id ?? offerings.data[0]?.id;
         if (currentId) {
           next.selectedOffering = Number(currentId);
           if (page === 'attendance' || page === 'marks' || page === 'materials') {
@@ -327,15 +376,23 @@ function Workspace({ token, user, setUser, onLogout }) {
         else if (page === 'service-registration') next = await request('/student/service-registration', { token });
         else if (page === 'announcements') next = await request('/student/announcements', { token });
       }
+      const course = new URLSearchParams(location.search).get('course');
+      if (user.role === 'student' && course && ['materials','attendance','grades'].includes(page)) {
+        const dashboard = await request('/student/dashboard', { token });
+        next.courseFilter = dashboard.attendance.find(row => String(row.id) === course);
+      }
       setData(next);
-      if (user.role === 'faculty' && !selectedOffering && next.offerings?.length) setSelectedOffering(String(next.offerings[0].id));
     } catch (reason) { setError(reason.message); }
     finally { setLoading(false); }
   }, [token, user.role, user.collegeId, user.mustChangePassword, page, selectedOffering, refreshKey]);
 
   useEffect(() => { load(); }, [load]);
   const refresh = (message) => { setNotice(message); setRefreshKey((key) => key + 1); window.setTimeout(() => setNotice(''), 3500); };
-  const changePage = (nextPage, course = null) => { if (nextPage !== page) setData({}); setCourseFilter(course); setPage(nextPage); setMobileNav(false); };
+  const changePage = (nextPage, course = null) => {
+    const query = course ? '?course=' + course.id : selectedOffering ? '?section=' + selectedOffering : '';
+    navigate('/' + user.role + '/' + nextPage + query);
+    setMobileNav(false);
+  };
 
   return (
     <div className="app-shell">
@@ -367,12 +424,12 @@ function Workspace({ token, user, setUser, onLogout }) {
           {isDemoToken(token) && <div className="demo-mode-banner" role="status"><ShieldCheck size={17} /> <span><strong>Read-only demo</strong> · You are viewing fictional campus data. Changes are disabled.</span><button type="button" onClick={onLogout}>Switch role</button></div>}
           <div className="page-heading">
             <div><div className="eyebrow">{user.role === 'admin' ? 'CAMPUS ADMINISTRATION' : user.role === 'faculty' ? 'TEACHING WORKSPACE' : 'STUDENT PORTAL'}</div><h1>{pageTitle(page, user.role)}</h1><p>{pageSubtitle(page, user.role)}</p></div>
-            {user.role === 'faculty' && data.offerings?.length > 0 && <label className="offering-select"><span>Course section</span><select value={selectedOffering || data.offerings[0].id} onChange={(e) => setSelectedOffering(e.target.value)}>{data.offerings.map((item) => <option key={item.id} value={item.id}>{item.code} · {item.section}</option>)}</select><ChevronDown size={15} /></label>}
+            {user.role === 'faculty' && data.offerings?.length > 0 && <label className="offering-select"><span>Course section</span><select value={data.selectedOffering} onChange={e => navigate(location.pathname + '?section=' + e.target.value)}>{data.offerings.map((item) => <option key={item.id} value={item.id}>{item.code} · {item.section}</option>)}</select><ChevronDown size={15} /></label>}
           </div>
           {user.mustChangePassword && <ChangePassword token={token} user={user} setUser={setUser} />}
           {notice && <div className="toast"><Check size={17} />{notice}</div>}
           {error && <div className="alert alert-error page-alert" role="alert"><span>{error}</span><button className="text-button" onClick={load}>Try again</button></div>}
-          {user.mustChangePassword ? <EmptyState title="Password change required" text="Update your temporary password above before opening campus features." /> : loading ? <Loading /> : <PageView courseFilter={courseFilter} page={page} role={user.role} user={user} data={data} token={token} onRefresh={refresh} onNavigate={changePage} />}
+          {user.mustChangePassword ? <EmptyState title="Password change required" text="Update your temporary password above before opening campus features." /> : loading ? <Loading /> : error ? null : <PageView courseFilter={courseFilter} page={page} role={user.role} user={user} data={data} token={token} onRefresh={refresh} onNavigate={changePage} />}
           <footer className="page-footer"><span>SLNora College Management</span><span>Secure academic workspace <ShieldCheck size={13} /></span></footer>
         </div>
       </main>
@@ -460,23 +517,23 @@ function Colleges({ data, token, onRefresh }) {
 function StudentsRoster({ data, token, endpoint }) {
   const [gradeFilter, setGradeFilter] = useState('');
   const [collegeFilter, setCollegeFilter] = useState('');
-  const [page, setPage] = useState(1);
+  const [retry, setRetry] = useState(0);
   const [roster, setRoster] = useState({ data: [], page: 1, limit: 100, total: 0, colleges: [] });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   useEffect(() => {
     let active = true;
-    const params = new URLSearchParams({ page: String(page), limit: '100' });
+    const params = new URLSearchParams();
     if (gradeFilter) params.set('gradeLevel', gradeFilter);
     if (collegeFilter) params.set('collegeId', collegeFilter);
     setLoading(true);
     setError('');
-    request(`${endpoint}?${params}`, { token })
+    loadDirectory(endpoint, token, params)
       .then((result) => { if (active) setRoster(result); })
       .catch((reason) => { if (active) setError(reason.message); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [endpoint, token, page, gradeFilter, collegeFilter]);
+  }, [endpoint, token, retry, gradeFilter, collegeFilter]);
   const students = roster.data || [];
   const colleges = roster.colleges?.length ? roster.colleges : data.colleges || [];
   const extraKeys = [...new Set(students.flatMap((student) => Object.keys(student.additionalData || {})))].sort();
@@ -492,12 +549,13 @@ function StudentsRoster({ data, token, endpoint }) {
   return <section className="panel">
     <PanelHeading title="Student records" description={`${roster.total || 0} student(s) match · imported fields are displayed as CSV columns`} />
     <div className="roster-filters">
-      <label>Class<select value={gradeFilter} onChange={(event)=>{setGradeFilter(event.target.value);setPage(1);}}><option value="">All classes</option>{Array.from({length:12},(_,index)=>String(index+1)).map((grade)=><option key={grade} value={grade}>Class {grade}</option>)}</select></label>
-      <label>College<select value={collegeFilter} onChange={(event)=>{setCollegeFilter(event.target.value);setPage(1);}}><option value="">All colleges</option>{colleges.map((college)=><option key={college.id} value={college.id}>{college.name}</option>)}</select></label>
+      <label>Class<select value={gradeFilter} onChange={(event)=>{setGradeFilter(event.target.value);}}><option value="">All classes</option>{Array.from({length:12},(_,index)=>String(index+1)).map((grade)=><option key={grade} value={grade}>Class {grade}</option>)}</select></label>
+      <label>College<select value={collegeFilter} onChange={(event)=>{setCollegeFilter(event.target.value);}}><option value="">All colleges</option>{colleges.map((college)=><option key={college.id} value={college.id}>{college.name}</option>)}</select></label>
     </div>
-    {error && <div className="alert alert-error" role="alert">{error}</div>}
-    {loading ? <Loading /> : <DataTable rows={rows} columns={columns} formatters={{gradeLevel:(value)=>value?`Class ${value}`:'—'}} empty="No students match these filters." />}
-    {roster.total > roster.limit && <div className="roster-pagination"><span>Page {roster.page} of {Math.max(1,Math.ceil(roster.total/roster.limit))}</span><div><button className="button button-quiet button-small" disabled={page<=1||loading} onClick={()=>setPage((value)=>value-1)}>Previous</button><button className="button button-quiet button-small" disabled={page>=Math.ceil(roster.total/roster.limit)||loading} onClick={()=>setPage((value)=>value+1)}>Next</button></div></div>}
+    {error ? <div className="alert alert-error" role="alert">{error}
+      <button className="text-button" onClick={() => setRetry(n => n + 1)}>Try again</button>
+    </div> : loading ? <Loading /> : <DataTable rows={rows} columns={columns}
+      formatters={{gradeLevel:(value)=>value?`Class ${value}`:'—'}} empty="No students match these filters." guidance="Choose All classes and All colleges to widen your search." />}
   </section>;
 }
 
@@ -566,30 +624,37 @@ function ServiceRegistrationAdmin({ data, user, token, onRefresh }) {
       <PanelHeading title="Registration requests" description={`${registrations.length} recent request(s); demo QR registrations remain pending payment.`} />
       <DataTable rows={registrations} columns={[
         ['studentName','Student'],['studentNo','Student ID'],['gradeLevel','Class'],
-        ['collegeName','College'],['academicYear','Academic year'],['amount','Fee'],['status','Status']
+        ['collegeName','College'],['academicYear','Academic year'],['currency','Currency'],['amount','Fee'],['status','Status']
       ]} formatters={{
         gradeLevel:(value)=>value?`Class ${value}`:'—',
         amount:(value,row)=>money(value,row.currency),
         status:(value)=><StatusPill value={value==='pending_payment'?'Pending payment':capitalize(value)}/>
-      }} empty="No registration requests have been submitted." />
+      }} empty="No registration requests have been submitted." guidance="Open registration for the academic year to accept student requests." />
     </section>
   </div>;
 }
 
 function StudentLookupAssistant({ token }) {
   const [search, setSearch] = useState('');
+  const [hasNext, setHasNext] = useState(false);
+  const [matchedQuery, setMatchedQuery] = useState('');
+  const [page, setPage] = useState(1);
   const [students, setStudents] = useState([]);
   const [searched, setSearched] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-  async function submit(event) {
+  async function submit(event, nextPage = 1) {
     event.preventDefault();
     setLoading(true);
     setError('');
     setSearched(false);
     try {
-      const result = await request(`/agent/students?query=${encodeURIComponent(search.trim())}`, { token });
+      const query = event.type === 'submit' ? search.trim() : matchedQuery;
+      const result = await request(`/agent/students?query=${encodeURIComponent(query)}&page=${nextPage}`, { token });
+      setPage(nextPage);
+      setMatchedQuery(query);
+      setHasNext(Boolean(result.hasNext));
       setStudents(result.data);
       setSearched(true);
     } catch (reason) {
@@ -610,8 +675,9 @@ function StudentLookupAssistant({ token }) {
       </form>
       {error && <div className="alert alert-error" role="alert">{error}</div>}
     </section>
+    {loading && <Loading />}
     {searched && <section className="panel">
-      <PanelHeading title="Matching student records" description={`${students.length} result(s), maximum 20`} />
+      <PanelHeading title="Matching student records" description={`Page ${page} · ${students.length} result(s) for “${matchedQuery}”`} />
       {students.length ? <div className="assistant-results">{students.map((student) => <article className="assistant-result" key={student.id}>
         <div className="assistant-result-heading">
           <div><strong>{student.fullName}</strong><span>{student.studentNo} · {student.gradeLevel ? `Class ${student.gradeLevel}` : 'Class not set'} · {student.collegeName}</span></div>
@@ -619,6 +685,10 @@ function StudentLookupAssistant({ token }) {
         </div>
         {Object.keys(student.additionalData).length > 0 && <dl className="assistant-details">{Object.entries(student.additionalData).map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{value}</dd></div>)}</dl>}
       </article>)}</div> : <EmptyState title="No matching students" text="Check the spelling or search by the student number."/>}
+      {(page > 1 || hasNext) && <div className="roster-pagination">
+        <button className="button button-secondary" disabled={page === 1} onClick={e => submit(e, page-1)}>Previous</button>
+        <button className="button button-secondary" disabled={!hasNext} onClick={e => submit(e, page+1)}>Next</button>
+      </div>}
     </section>}
   </div>;
 }
@@ -720,18 +790,12 @@ function People({ data, user, token, onRefresh }) {
     }
   }
   function downloadCredentials(items) {
-    const escapeCsv = (value) => `"${String(value ?? '').replaceAll('"', '""')}"`;
     const studentLoginUrl = new URL('/student/login', location.origin).href;
     const csv = [
-      ['Row', 'Email', 'Temporary password', 'Student login link'].map(escapeCsv).join(','),
-      ...items.map((item) => [item.row, item.user.email, item.temporaryPassword, studentLoginUrl].map(escapeCsv).join(','))
+      ['Row', 'Email', 'Temporary password', 'Student login link'].map(csvCell).join(','),
+      ...items.map((item) => [item.row, item.user.email, item.temporaryPassword, studentLoginUrl].map(csvCell).join(','))
     ].join('\r\n');
-    const url = URL.createObjectURL(new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8' }));
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = 'student-import-credentials.csv';
-    link.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    saveCsv('student-import-credentials.csv', csv);
   }
   async function createAccount(values) {
     if (values.role === 'student' && !values.studentNo) throw new Error('Student number is required.');
@@ -745,7 +809,7 @@ function People({ data, user, token, onRefresh }) {
     return request('/admin/users',{method:'POST',token,body});
   }
   return <div className="people-layout"><div className="people-main">
-    <section className="panel"><PanelHeading title="People" description={`${(data.users || []).length} accounts shown`} /><DataTable rows={data.users || []} columns={[['id','Account ID'],['fullName','Name'],['email','Email'],['role','Role'],['collegeName','College'],['externalId','Campus ID'],['isActive','Status']]} formatters={{ role:(v)=>capitalize(v), isActive:(v,row)=><AccountStatus user={row} token={token} onRefresh={onRefresh}/> }} empty="No accounts yet." /></section>
+    <section className="panel"><PanelHeading title="People" description={`${(data.users || []).length} accounts shown`} /><DataTable rows={data.users || []} columns={[['id','Account ID'],['fullName','Name'],['email','Email'],['role','Role'],['collegeName','College'],['externalId','Campus ID'],['isActive','Status']]} formatters={{ role:(v)=>capitalize(v), isActive:(v,row)=><AccountStatus self={Number(row.id) === Number(user.id)} user={row} token={token} onRefresh={onRefresh}/> }} empty="No accounts yet." /></section>
     <section className="panel import-panel"><div className="panel-heading"><div><h2>Import students</h2><p>CSV headers are mapped automatically; unrecognized fields are retained. Up to 20,000 rows and 20 MB.</p></div><span className="import-tag">CSV</span></div>
       <p className="csv-columns">Required: unique email, student name, student ID · Optional: class/grade 1–12 · Other columns are retained</p>
       <form className="import-form" onSubmit={importCsv}>
@@ -781,15 +845,41 @@ function People({ data, user, token, onRefresh }) {
   ]} submit="Create account" /></div>;
 }
 
-function AccountStatus({ user, token, onRefresh }) {
-  const [busy,setBusy]=useState(false);
-  const [error,setError]=useState('');
-  async function toggle() {
-    setBusy(true);setError('');
-    try { await request(`/admin/users/${user.id}/status`,{method:'PATCH',token,body:{isActive:!user.isActive}});onRefresh('Account status updated'); }
-    catch(reason){setError(reason.message);}finally{setBusy(false);}
+function AccountStatus({ user, self, token, onRefresh }) {
+  const dialog = useRef(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const action = user.isActive ? 'Disable' : 'Enable';
+  const demo = isDemoToken(token);
+  async function confirm() {
+    if (self || demo || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      await request(`/admin/users/${user.id}/status`, {
+        method: 'PATCH', token, body: { isActive: !user.isActive }
+      });
+      dialog.current?.close();
+      onRefresh('Account status updated');
+    } catch (reason) { setError(reason.message); }
+    finally { setBusy(false); }
   }
-  return <span className="account-status"><button className={`status-pill ${user.isActive?'positive':'negative'}`} disabled={busy} onClick={toggle}>{busy?'Saving…':user.isActive?'Active · Disable':'Inactive · Enable'}</button>{error&&<small className="field-error">{error}</small>}</span>;
+  return <div className="account-status">
+    <span className={`status-pill ${user.isActive ? 'positive' : 'negative'}`}>{user.isActive ? 'Active' : 'Inactive'}</span>
+    {self ? <small>Your account</small> : <button className="button button-secondary button-small"
+      disabled={demo || busy} aria-label={action + ' ' + user.email}
+      onClick={() => { setError(''); dialog.current.showModal(); }}>{action}</button>}
+    <dialog className="account-dialog" ref={dialog} aria-labelledby={'confirm-' + user.id}
+      onCancel={event => { if (busy) event.preventDefault(); }}>
+      <h2 id={'confirm-' + user.id}>{action} {user.fullName}?</h2>
+      <p>{user.email} {user.isActive ? 'will lose access to the workspace.' : 'will be able to sign in again.'}</p>
+      {error && <p className="field-error" role="alert">{error}</p>}
+      <div className="form-actions">
+        <button className="button button-secondary" disabled={busy} onClick={() => dialog.current.close()}>Cancel</button>
+        <button className="button button-primary" disabled={busy} onClick={confirm}>{busy ? 'Saving…' : action}</button>
+      </div>
+    </dialog>
+  </div>;
 }
 
 function Offerings({ data, token, onRefresh }) {
@@ -813,7 +903,9 @@ function Offerings({ data, token, onRefresh }) {
 }
 
 function FeesAndExams({ data, user, token, onRefresh }) {
-  const [tab, setTab] = useState('fees');
+  const requested = new URLSearchParams(location.search).get('tab');
+  const tab = ['payments', 'exams'].includes(requested) ? requested : 'fees';
+  const setTab = value => navigate('/admin/fees' + (value === 'fees' ? '' : '?tab=' + value));
   const [showTerm, setShowTerm] = useState(false);
   const [termError, setTermError] = useState('');
   const globalAdmin = user.collegeId === null;
@@ -830,7 +922,7 @@ function FeesAndExams({ data, user, token, onRefresh }) {
           {name:'departmentId',label:'Department',type:'select',options:(data.departments||[]).map((item)=>[item.id,item.name]),required:true},
           {name:'termId',label:'Term',type:'select',options:(data.terms||[]).map((item)=>[item.id,item.name]),required:true},
           {name:'amount',label:'Amount',type:'number',min:0,step:'0.01',required:true},
-          {name:'currency',label:'Currency',defaultValue:'USD',required:true},
+          {name:'currency',label:'Currency',defaultValue:'INR',required:true},
           {name:'dueDate',label:'Due date',type:'date',required:true}
         ]} submit="Add fees" compact />
         {showTerm ? <FormPanel title="Create academic term" description="Define term dates." onSubmit={createTerm} onRefresh={()=>{}} fields={[
@@ -839,7 +931,7 @@ function FeesAndExams({ data, user, token, onRefresh }) {
         ]} submit="Save term" compact /> :
           <button className="text-button term-toggle" onClick={()=>setShowTerm(true)}><Plus size={15}/> Add academic term</button>}
         {termError&&<p className="field-error">{termError}</p>}
-      </div></> : tab==='payments' ? <><div className="operations-list"><DataTable rows={data.invoices||[]} columns={[['student','Student'],['studentNo','Student ID'],['term','Term'],['amountDue','Due'],['paid','Paid'],['balance','Balance'],['dueDate','Due date']]} formatters={{amountDue:(value,row)=>money(value,row.currency),paid:(value,row)=>money(value,row.currency),balance:(value,row)=>money(value,row.currency),dueDate:(value)=>new Date(`${value}T00:00:00`).toLocaleDateString()}} empty="No invoices have been issued." /></div><FormPanel title="Record a payment" description="Record an offline payment against an invoice." onSubmit={async(values)=>request(`/admin/invoices/${values.invoiceId}/payments`,{method:'POST',token,body:{amount:Number(values.amount),reference:values.reference||undefined}})} onRefresh={onRefresh} fields={[
+      </div></> : tab==='payments' ? <><div className="operations-list"><DataTable rows={data.invoices||[]} columns={[['student','Student'],['studentNo','Student ID'],['term','Term'],['currency','Currency'],['amountDue','Due'],['paid','Paid'],['balance','Balance'],['dueDate','Due date']]} formatters={{amountDue:(value,row)=>money(value,row.currency),paid:(value,row)=>money(value,row.currency),balance:(value,row)=>money(value,row.currency),dueDate:(value)=>new Date(`${value}T00:00:00`).toLocaleDateString()}} empty="No invoices have been issued." guidance="Add a fee structure for a department and term to issue invoices." /></div><FormPanel title="Record a payment" description="Record an offline payment against an invoice." onSubmit={async(values)=>request(`/admin/invoices/${values.invoiceId}/payments`,{method:'POST',token,body:{amount:Number(values.amount),reference:values.reference||undefined}})} onRefresh={onRefresh} fields={[
           {name:'invoiceId',label:'Outstanding invoice',type:'select',options:(data.invoices||[]).filter((item)=>item.balance>0).map((item)=>[item.id,`${item.student} · ${money(item.balance,item.currency)} due`]),required:true},
           {name:'amount',label:'Payment amount',type:'number',min:0.01,step:'0.01',required:true},
           {name:'reference',label:'Payment reference',placeholder:'Receipt or transaction ID'}
@@ -911,21 +1003,33 @@ function AttendanceTool({ students, offeringId, token, onRefresh }) {
   const [records, setRecords] = useState({});
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [readError, setReadError] = useState('');
+  const [reading, setReading] = useState(true);
+  const [retry, setRetry] = useState(0);
   const setStatus = (id,status)=>setRecords((current)=>({...current,[id]:status}));
   useEffect(()=>{
+    let active = true;
+    setReading(true);
+    setError('');
+    setReadError('');
     setRecords({});
     setStartTime('');
     setEndTime('');
     request(`/faculty/offerings/${offeringId}/attendance?date=${date}&period=${period}`,{token})
       .then(({data,session})=>{
+        if (!active) return;
         setRecords(Object.fromEntries(data.map((item)=>[item.studentId,item.status])));
         setStartTime(session?.startTime || '');
         setEndTime(session?.endTime || '');
       })
-      .catch((reason)=>setError(reason.message));
-  },[offeringId,date,period,token]);
+      .catch(reason => { if (active) setReadError(reason.message); })
+      .finally(() => { if (active) setReading(false); });
+    return () => { active = false; };
+  },[offeringId,date,period,token,retry]);
   async function save(event) {
-    event.preventDefault(); setError('');
+    event.preventDefault();
+    if (reading || readError) return;
+    setError('');
     setBusy(true);
     try {
       if(students.some((student)=>!records[student.id]))throw new Error('Choose a status for every student before saving.');
@@ -946,9 +1050,16 @@ function AttendanceTool({ students, offeringId, token, onRefresh }) {
   }
   return <section className="panel"><div className="panel-heading"><div><h2>Mark daily attendance</h2><p>Choose a date, period, and class timing, then update each student’s status.</p></div><span className="icon-soft blue"><ClipboardCheck size={18}/></span></div>
     {students.length ? <form onSubmit={save}><div className="attendance-controls"><label>Class date<input type="date" value={date} max={today()} onChange={(e)=>setDate(e.target.value)} required /></label><label>Period<input type="number" min="1" max="20" value={period} onChange={(e)=>setPeriod(e.target.value)} required /></label><label>Start time<input type="time" value={startTime} onChange={(e)=>setStartTime(e.target.value)} /></label><label>End time<input type="time" value={endTime} onChange={(e)=>setEndTime(e.target.value)} /></label></div>
+      {reading ? <Loading /> : readError ? <ReadFailure error={readError} retry={() => setRetry(n => n + 1)}/> : <>
       <div className="attendance-tools"><button className="text-button" type="button" onClick={()=>setRecords(Object.fromEntries(students.map((student)=>[student.id,'present'])))}>Mark all present</button><span>Review each status before saving</span></div>
-      <div className="table-scroll"><table><thead><tr><th>Student</th><th>Student number</th><th>Attendance status</th></tr></thead><tbody>{students.map((student)=><tr key={student.id}><td><div className="table-person"><span className="user-avatar tiny student">{initials(student.fullName)}</span><strong>{student.fullName}</strong></div></td><td>{student.studentNo}</td><td><select className={`status-select ${records[student.id]||''}`} value={records[student.id]||''} onChange={(e)=>setStatus(student.id,e.target.value)} required><option value="" disabled>Choose status…</option><option value="present">Present</option><option value="absent">Absent</option><option value="excused">Excused</option></select></td></tr>)}</tbody></table></div>
+      <DataTable rows={students.map(student => ({ ...student, status: records[student.id] ?? '' }))}
+        columns={[['fullName','Student'],['studentNo','Student number'],['status',`Attendance status`]]}
+        formatters={{
+          fullName: value => <div className="table-person"><span className="user-avatar tiny student">{initials(value)}</span><strong>{value}</strong></div>,
+          status: (_,student) => <select aria-label={`Attendance for ${student.fullName}`} className={`status-select ${records[student.id]||''}`} value={records[student.id]||''} onChange={(e)=>setStatus(student.id,e.target.value)} required><option value="" disabled>Choose status…</option><option value="present">Present</option><option value="absent">Absent</option><option value="excused">Excused</option></select>
+        }} />
       {error&&<p className="field-error">{error}</p>}<div className="form-actions"><span>{students.length} enrolled students</span><button className="button button-primary" disabled={busy}>{busy?'Saving…':'Save attendance'}<Check size={16}/></button></div>
+    </>}
     </form> : <EmptyState title="No students in this section" text="Ask an administrator to enroll students." />}
   </section>;
 }
@@ -958,14 +1069,26 @@ function MarksTool({ students, assessments, offeringId, token, onRefresh }) {
   const [error,setError]=useState('');
   const [busy,setBusy]=useState(false);
   const [marks,setMarks]=useState({});
+  const [readError, setReadError] = useState('');
+  const [reading, setReading] = useState(true);
+  const [retry, setRetry] = useState(0);
   useEffect(()=>{if(!assessments.some((item)=>String(item.id)===String(selected)))setSelected(assessments.length?String(assessments[0].id):'');},[assessments,selected]);
   const assessment=assessments.find((item)=>String(item.id)===String(selected));
   useEffect(()=>{
-    if(!selected){setMarks({});return;}
+    let active = true;
+    setMarks({});
+    setError('');
+    setReadError('');
+    if (!selected) return;
+    setReading(true);
     request(`/faculty/assessments/${selected}/marks`,{token})
-      .then(({data})=>setMarks(Object.fromEntries(data.map((item)=>[item.studentId,String(item.marksObtained)]))))
-      .catch((reason)=>setError(reason.message));
-  },[selected,token]);
+      .then(({data}) => {
+        if (active) setMarks(Object.fromEntries(data.map(item => [item.studentId,String(item.marksObtained)])));
+      })
+      .catch(reason => { if (active) setReadError(reason.message); })
+      .finally(() => { if (active) setReading(false); });
+    return () => { active = false; };
+  },[selected,token,retry]);
   async function createAssessment(values) {
     await request(`/faculty/offerings/${offeringId}/assessments`,{method:'POST',token,body:{...values,maxMarks:Number(values.maxMarks)}});
   }
@@ -974,6 +1097,8 @@ function MarksTool({ students, assessments, offeringId, token, onRefresh }) {
     setError('');setBusy(true);
     try {
       const values=students.filter((student)=>marks[student.id]!==undefined&&marks[student.id]!=='').map((student)=>({studentId:student.id,marksObtained:Number(marks[student.id])}));
+      if(values.some(item => !Number.isFinite(item.marksObtained) || item.marksObtained < 0 || item.marksObtained > assessment.maxMarks))
+        throw new Error('Check the marks on every page against the assessment maximum.');
       if(!values.length)throw new Error('Enter marks for at least one student.');
       await request(`/faculty/assessments/${selected}/marks`,{method:'PUT',token,body:{marks:values}});
       onRefresh('Assessment marks saved');
@@ -981,7 +1106,12 @@ function MarksTool({ students, assessments, offeringId, token, onRefresh }) {
   }
   return <div className="marks-layout"><div className="marks-main"><section className="panel"><div className="panel-heading"><div><h2>Assessments</h2><p>Create internal, mid-semester, or end-semester assessments.</p></div></div>
     {assessments.length ? <div className="assessment-list">{assessments.map((item)=><button onClick={()=>setSelected(String(item.id))} className={`assessment-row ${String(item.id)===String(selected)?'selected':''}`} key={item.id}><span className="assessment-type">{capitalize(item.assessmentType.replace('_',' '))}</span><span className="assessment-name">{item.title}<small>{item.marked} marks recorded</small></span><span className="assessment-max">/{item.maxMarks}</span></button>)}</div>:<EmptyState title="No assessments" text="Create an assessment to enter marks."/>}
-  </section>{assessment&&<section className="panel"><PanelHeading title={`Enter marks · ${assessment.title}`} description={`Scores are out of ${assessment.maxMarks}. Leave blank to skip a student.`}/><form onSubmit={saveMarks}><div className="table-scroll"><table><thead><tr><th>Student</th><th>Student number</th><th>Marks / {assessment.maxMarks}</th></tr></thead><tbody>{students.map((student)=><tr key={student.id}><td><div className="table-person"><span className="user-avatar tiny student">{initials(student.fullName)}</span><strong>{student.fullName}</strong></div></td><td>{student.studentNo}</td><td><input className="mark-input" type="number" min="0" max={assessment.maxMarks} step="0.01" value={marks[student.id]??''} onChange={(e)=>setMarks((old)=>({...old,[student.id]:e.target.value}))} aria-label={`Marks for ${student.fullName}`}/></td></tr>)}</tbody></table></div>{error&&<p className="field-error">{error}</p>}<div className="form-actions"><span>{students.length} students</span><button className="button button-primary" disabled={busy}>{busy?'Saving…':'Save marks'}<Check size={16}/></button></div></form></section>}</div>
+  </section>{assessment&&<section className="panel"><PanelHeading title={`Enter marks · ${assessment.title}`} description={`Scores are out of ${assessment.maxMarks}. Leave blank to skip a student.`}/>{reading ? <Loading /> : readError ? <ReadFailure error={readError} retry={() => setRetry(n => n + 1)}/> : <form onSubmit={saveMarks}><DataTable rows={students.map(student => ({ ...student, score: marks[student.id] ?? '' }))}
+        columns={[['fullName','Student'],['studentNo','Student number'],['score',`Marks / ${assessment.maxMarks}`]]}
+        formatters={{
+          fullName: value => <div className="table-person"><span className="user-avatar tiny student">{initials(value)}</span><strong>{value}</strong></div>,
+          score: (_,student) => <input className="mark-input" type="number" min="0" max={assessment.maxMarks} step="0.01" value={marks[student.id]??''} onChange={(e)=>setMarks((old)=>({...old,[student.id]:e.target.value}))} aria-label={`Marks for ${student.fullName}`}/>
+        }} />{error&&<p className="field-error">{error}</p>}<div className="form-actions"><span>{students.length} students</span><button className="button button-primary" disabled={busy}>{busy?'Saving…':'Save marks'}<Check size={16}/></button></div></form>}</section>}</div>
     <FormPanel title="New assessment" description="Create a graded activity." onSubmit={createAssessment} onRefresh={onRefresh} fields={[
       {name:'title',label:'Assessment name',placeholder:'Quiz 1',required:true},
       {name:'assessmentType',label:'Type',type:'select',options:[['internal','Internal test'],['mid_sem','Mid-semester'],['end_sem','End-semester']],required:true},
@@ -1124,8 +1254,24 @@ function StudentAttendance({ data, absentClasses }) {
         )
         .sort((a, b) => String(b.classDate).localeCompare(String(a.classDate)) || b.period - a.period);
   return <><div className="attendance-summary"><div><span className="summary-icon"><ClipboardCheck size={19}/></span><div><strong>{data.length?Math.round(data.reduce((sum,item)=>sum+item.percentage,0)/data.length):0}%</strong><span>Average attendance</span></div></div><div className={shortages?'shortage-summary':''}><span className="summary-icon"><Activity size={19}/></span><div><strong>{shortages}</strong><span>Subjects below 75%</span></div></div><div><span className="summary-icon"><CalendarDays size={19}/></span><div><strong>{absentList.length}</strong><span>Absent classes</span></div></div><p>Excused periods are excluded from the percentage calculation.</p></div>
-    <section className="panel"><PanelHeading title="Absent classes" description="Classes where you were marked absent and their class timing."/>{absentList.length?<div className="table-scroll"><table><thead><tr><th>Class</th><th>Date</th><th>Period</th><th>Class timing</th><th>Status</th></tr></thead><tbody>{absentList.map((item,index)=><tr key={`${item.offeringId}-${item.classDate}-${item.period}-${index}`}><td><div className="subject-cell"><strong>{item.code}</strong><span>{item.title}{item.section?` · Sec ${item.section}`:''}</span></div></td><td>{new Date(`${item.classDate}T00:00:00`).toLocaleDateString()}</td><td>Period {item.period}</td><td>{formatClassTime(item.startTime,item.endTime)}</td><td><StatusPill value="Absent"/></td></tr>)}</tbody></table></div>:<EmptyState title="No absences recorded" text="You have not been marked absent in any recorded class."/>}</section>
-    <section className="panel"><PanelHeading title="Attendance by subject" description="Present periods divided by all non-excused periods. Expand a course to review each recorded class."/><div className="table-scroll"><table><thead><tr><th>Subject</th><th>Classes attended</th><th>Attendance</th><th>Status</th><th>Class records</th></tr></thead><tbody>{data.length?data.map((item)=><Fragment key={`${item.id}-${item.code}-${item.section}`}><tr><td><div className="subject-cell"><strong>{item.code}</strong><span>{item.title}</span></div></td><td>{item.present} / {item.classes}</td><td><div className="progress-cell"><div className="progress-track"><span className={item.warning?'shortage':''} style={{width:`${item.percentage}%`}}/></div><strong className={item.warning?'text-danger':''}>{item.percentage}%</strong></div></td><td><StatusPill value={item.warning?'Shortage':'On track'}/></td><td><button className="text-button" aria-expanded={expandedOffering===item.id} onClick={()=>setExpandedOffering(expandedOffering===item.id?null:item.id)}>{expandedOffering===item.id?'Hide':'View'} records</button></td></tr>{expandedOffering===item.id&&<tr className="attendance-detail-row"><td colSpan="5">{item.sessions?.length?<div className="attendance-session-list">{item.sessions.map((session,index)=><div className="attendance-session" key={`${session.classDate}-${session.period}-${index}`}><div className="attendance-session-meta"><strong>{new Date(`${session.classDate}T00:00:00`).toLocaleDateString()} · Period {session.period}</strong><span>{formatClassTime(session.startTime,session.endTime)}</span></div><StatusPill value={capitalize(session.status)}/></div>)}</div>:<p className="muted">No individual class records are available for this course yet.</p>}</td></tr>}</Fragment>):<tr><td colSpan="5"><EmptyState title="No attendance records" text="Attendance will appear after your faculty marks a class."/></td></tr>}</tbody></table></div></section>
+    <section className="panel"><PanelHeading title="Absent classes" description="Classes where you were marked absent and their class timing."/>{absentList.length ? <DataTable
+      rows={absentList.map(item => ({ ...item, subject: [item.code,item.title,item.section].filter(Boolean).join(' · '),
+        timing: formatClassTime(item.startTime,item.endTime), status:'Absent' }))}
+      columns={[['subject','Class'],['classDate','Date'],['period','Period'],['timing','Class timing'],['status','Status']]}
+      formatters={{classDate: value => new Date(value + 'T00:00:00').toLocaleDateString(), status: value => <StatusPill value={value}/>}} />:<EmptyState title="No absences recorded" text="You have not been marked absent in any recorded class."/>}</section>
+    <section className="panel"><PanelHeading title="Attendance by subject" description="Present periods divided by all non-excused periods. Expand a course to review each recorded class."/><DataTable
+      rows={data.map(item => ({ ...item, subject: item.code + ' · ' + item.title, attended: item.present + ' / ' + item.classes,
+        status: item.warning ? 'Shortage' : 'On track', records: item.sessions?.length ?? 0 }))}
+      columns={[['subject','Subject'],['attended','Classes attended'],['percentage','Attendance'],['status','Status'],['records','Class records']]}
+      empty="Attendance will appear after your faculty marks a class."
+      formatters={{
+        subject: (_,item) => <div className="subject-cell"><strong>{item.code}</strong><span>{item.title}</span></div>,
+        percentage: (value,item) => <div className="progress-cell"><div className="progress-track"><span className={item.warning?'shortage':''} style={{width:`${value}%`}}/></div><strong className={item.warning?'text-danger':''}>{value}%</strong></div>,
+        status: value => <StatusPill value={value}/>,
+        records: (_,item) => <button className="text-button" aria-expanded={expandedOffering===item.id}
+          onClick={()=>setExpandedOffering(expandedOffering===item.id?null:item.id)}>{expandedOffering===item.id?'Hide':'View'} records</button>
+      }}
+      detail={item => expandedOffering===item.id&&<tr className="attendance-detail-row"><td colSpan="5">{item.sessions?.length?<div className="attendance-session-list">{item.sessions.map((session,index)=><div className="attendance-session" key={`${session.classDate}-${session.period}-${index}`}><div className="attendance-session-meta"><strong>{new Date(`${session.classDate}T00:00:00`).toLocaleDateString()} · Period {session.period}</strong><span>{formatClassTime(session.startTime,session.endTime)}</span></div><StatusPill value={capitalize(session.status)}/></div>)}</div>:<p className="muted">No individual class records are available for this course yet.</p>}</td></tr>} /></section>
   </>;
 }
 
@@ -1151,7 +1297,7 @@ function FeeStatus({ data }) {
   const paidLabel=currencies.length>1?'Multiple currencies':money(totalPaid,currencies[0]);
   const balanceLabel=currencies.length>1?'Multiple currencies':money(Math.max(0,totalDue-totalPaid),currencies[0]);
   return <><div className="stat-grid three-stats"><StatCard label="Total billed" value={data.length?dueLabel:'—'} note="Across all fee invoices" icon={CircleDollarSign} tone="violet"/><StatCard label="Payments received" value={data.length?paidLabel:'—'} note="Payments credited to date" icon={Check} tone="green"/><StatCard label="Outstanding" value={data.length?balanceLabel:'—'} note="Remaining invoice balance" icon={Activity} tone={totalDue>totalPaid?'amber':'blue'}/></div>
-    <section className="panel"><PanelHeading title="Fee payment status" description="Check invoice totals, payments, and due dates. Print a receipt for any payment already recorded."/><DataTable rows={data} columns={[[ 'term','Academic term'],['amountDue','Amount due'],['paid','Paid'],['balance','Balance'],['dueDate','Due date'],['status','Status'],['payments','Receipts']]} formatters={{amountDue:(value,row)=>money(value,row.currency),paid:(value,row)=>money(value,row.currency),balance:(value,row)=>money(value,row.currency),dueDate:(value)=>new Date(`${value}T00:00:00`).toLocaleDateString(),status:(value)=><StatusPill value={capitalize(value)}/>,payments:(payments,row)=>payments?.length?<div className="receipt-links">{payments.map((payment)=><button className="text-button" key={payment.id} onClick={()=>setReceipt({invoice:row,payment})}>Receipt {payment.reference||`#${payment.id}`}</button>)}</div>:<span className="muted">No payments yet</span>}} empty="No fee invoices have been issued to your account."/></section>
+    <section className="panel"><PanelHeading title="Fee payment status" description="Check invoice totals, payments, and due dates. Print a receipt for any payment already recorded."/><DataTable rows={data} columns={[[ 'term','Academic term'],['currency','Currency'],['amountDue','Amount due'],['paid','Paid'],['balance','Balance'],['dueDate','Due date'],['status','Status'],['payments','Receipts']]} formatters={{amountDue:(value,row)=>money(value,row.currency),paid:(value,row)=>money(value,row.currency),balance:(value,row)=>money(value,row.currency),dueDate:(value)=>new Date(`${value}T00:00:00`).toLocaleDateString(),status:(value)=><StatusPill value={capitalize(value)}/>,payments:(payments,row)=>payments?.length?<div className="receipt-links">{payments.map((payment)=><button className="text-button" key={payment.id} onClick={()=>setReceipt({invoice:row,payment})}>Receipt {payment.reference||`#${payment.id}`}</button>)}</div>:<span className="muted">No payments yet</span>}} empty="No fee invoices have been issued to your account." guidance="Payments and receipts will appear here once your college issues an invoice."/></section>
     {receipt&&<ReceiptDialog invoice={receipt.invoice} payment={receipt.payment} onClose={()=>setReceipt(null)}/>}
   </>;
 }
@@ -1225,10 +1371,87 @@ function Field({ field }) {
   </label>;
 }
 
-function DataTable({ rows, columns, formatters = {}, empty }) {
-  if (!rows?.length) return <EmptyState title={empty||'No records found'} text="When records are available, they’ll show up here." />;
-  return <div className="table-scroll"><table><thead><tr>{columns.map(([,label])=><th key={label}>{label}</th>)}</tr></thead><tbody>{rows.map((row,index)=><tr key={row.id??index}>{columns.map(([key,label])=><td key={key}>{formatters[key]?formatters[key](row[key],row):row[key]===null||row[key]===undefined?'—':String(row[key])}</td>)}</tr>)}</tbody></table></div>;
+function saveCsv(name, csv) {
+  const url = URL.createObjectURL(new Blob([ '\uFEFF', csv ], { type: 'text/csv;charset=utf-8' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+
+function DataTable({ rows, columns, formatters = {}, empty, guidance, detail }) {
+  const [query, setQuery] = useState('');
+  const [sort, setSort] = useState(null);
+  const [page, setPage] = useState(1);
+  const scroller = useRef(null);
+  const matches = useMemo(() => matchingRows(rows, columns, query, sort), [rows, columns, query, sort]);
+  const pages = Math.max(1, Math.ceil(matches.length / 10));
+  const current = Math.min(page, pages);
+  const start = (current - 1) * 10;
+  const visible = matches.slice(start, start + 10);
+  const [wide, setWide] = useState(false);
+  const hasRows = matches.length > 0;
+  useEffect(() => {
+    const region = scroller.current;
+    if (!region) return;
+    const observer = new ResizeObserver(() => setWide(region.scrollWidth > region.clientWidth));
+    observer.observe(region);
+    observer.observe(region.querySelector('table'));
+    return () => observer.disconnect();
+  }, [hasRows]);
+  function search(value) {
+    setQuery(value);
+    setPage(1);
+    scroller.current?.scrollTo(0, 0);
+  }
+  function order(key) {
+    setSort({ key, direction: sort?.key === key ? -sort.direction : 1 });
+    setPage(1);
+  }
+  if (!rows.length) return <EmptyState title={empty || 'No records found'}
+    text={guidance || (location.pathname.startsWith('/admin/') ? 'Use the form on this page to add the first record.' : 'Check your course selection or contact your college if something is missing.')} />;
+  return <div className="data-grid">
+    <div className="grid-tools">
+      <input type="search" aria-label="Search all rows" placeholder="Search all rows" value={query}
+        onKeyDown={e => { if (e.key === 'Enter') e.preventDefault(); }}
+        onChange={e => search(e.target.value)} />
+      <button type="button" className="button button-secondary button-small" disabled={!matches.length}
+        onClick={() => saveCsv('SLNora-' + location.pathname.split('/').pop() + '.csv', tableCsv(matches, columns))}>
+        Export CSV ({matches.length})
+      </button>
+    </div>
+    {!matches.length ? <div className="empty-state" role="status">
+      <strong>No matching rows</strong>
+      <button type="button" className="text-button" onClick={() => search('')}>Clear search</button>
+    </div> : <>
+      {wide && <div className="scroll-hint">Scroll sideways for more columns <span aria-hidden="true">↔</span></div>}
+      <div ref={scroller} className="table-scroll" tabIndex={0} role="region" aria-label="Scrollable table">
+        <table>
+          <thead><tr>{columns.map(([key, label]) => <th key={key}
+            aria-sort={sort?.key === key ? (sort.direction === 1 ? 'ascending' : 'descending') : 'none'}>
+            <button type="button" onClick={() => order(key)}>{label}
+              <span aria-hidden="true">{sort?.key !== key ? '↕' : sort.direction === 1 ? '↑' : '↓'}</span>
+            </button>
+          </th>)}</tr></thead>
+          <tbody>{visible.map((row,index) => <Fragment key={row.id ?? start + index}>
+            <tr>{columns.map(([key]) => <td key={key}>{formatters[key]
+              ? formatters[key](row[key],row) : cellText(row,key) || '—'}</td>)}</tr>
+            {detail?.(row)}
+          </Fragment>)}</tbody>
+        </table>
+      </div>
+      <div className="roster-pagination">
+        <span aria-live="polite">{start + 1}–{start + visible.length} of {matches.length}</span>
+        {pages > 1 && <div>
+          <button className="button button-secondary button-small" type="button" disabled={current === 1} onClick={() => setPage(current - 1)}>Previous</button>
+          <button className="button button-secondary button-small" type="button" disabled={current === pages} onClick={() => setPage(current + 1)}>Next</button>
+        </div>}
+      </div>
+    </>}
+  </div>;
+}
+
 
 function PanelHeading({ title, description, action }) {
   return <div className="panel-heading"><div><h2>{title}</h2>{description&&<p>{description}</p>}</div>{action}</div>;
@@ -1248,13 +1471,21 @@ function EmptyState({ title, text }) {
   return <div className="empty-state"><span className="empty-icon"><Search size={19}/></span><strong>{title}</strong><p>{text}</p></div>;
 }
 
+function ReadFailure({ error, retry }) {
+  return <div className="alert alert-error" role="alert">
+    <span>{error}</span><button type="button" className="text-button" onClick={retry}>Try again</button>
+  </div>;
+}
+
 function Loading() {
-  return <div className="loading-state"><span className="loader"/><span>Loading your workspace…</span></div>;
+  return <div className="loading-state" role="status" aria-label="Loading records">
+    <span>Loading records…</span><i/><i/><i/><i/>
+  </div>;
 }
 
 function initials(s='') { return s.trim().split(/\s+/).slice(0,2).map((part)=>part[0]||'').join('').toUpperCase()||'U'; }
 function capitalize(value='') { return String(value).replaceAll('_',' ').replace(/\b\w/g,(char)=>char.toUpperCase()); }
-function money(value,currency='USD') { return new Intl.NumberFormat(undefined,{style:'currency',currency:currency||'USD',maximumFractionDigits:2}).format(Number(value)||0); }
+function money(value,currency='INR') { return new Intl.NumberFormat(undefined,{style:'currency',currency:currency||'INR',maximumFractionDigits:2}).format(Number(value)||0); }
 function greenTone(value) { return value>=75?'green':value>=50?'amber':'rose'; }
 function pageTitle(page,role) {
   const labels={overview:role==='student'?'Welcome back':role==='faculty'?'Good morning':'Campus overview',colleges:'Colleges & campuses',students:'Student records',departments:'Academic departments',courses:'Course catalog',users:'People & accounts',offerings:'Course sections',fees:role==='student'?'My fees':'Fees & examinations',announcements:'Campus announcements',attendance:role==='student'?'Attendance overview':'Daily attendance',marks:'Assessments & marks',materials:'Study materials',analytics:'Student analytics',exams:'Exam schedule',grades:role==='student'?'Course marks & GPA':'Grades & GPA','service-registration':'Student Service Registration',assistant:'Student records assistant'};

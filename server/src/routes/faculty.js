@@ -6,10 +6,12 @@ import { attendancePercentage } from '../lib/academics.js';
 
 const router = Router();
 
-async function ownedOffering(offeringId, facultyId) {
+async function ownedOffering(offeringId, faculty) {
   const result = await query(
-    'SELECT id FROM course_offerings WHERE id=$1 AND faculty_id=$2',
-    [offeringId, facultyId]
+    `SELECT o.id FROM course_offerings o JOIN courses c ON c.id=o.course_id
+     JOIN departments d ON d.id=c.department_id
+     WHERE o.id=$1 AND o.faculty_id=$2 AND d.college_id=$3`,
+    [offeringId, faculty.id, faculty.collegeId]
   );
   if (!result.rowCount) throw new HttpError(404, 'OFFERING_NOT_FOUND', 'Assigned course section was not found');
 }
@@ -23,7 +25,7 @@ router.get('/offerings', asyncHandler(async (req, res) => {
      LEFT JOIN offering_students os ON os.offering_id=o.id
      JOIN departments d ON d.id=c.department_id
      WHERE o.faculty_id=$1 AND d.college_id=$2
-     GROUP BY o.id,t.name,c.code,c.title,c.credits,c.semester
+     GROUP BY o.id,t.name,t.starts_on,c.code,c.title,c.credits,c.semester
      ORDER BY t.starts_on DESC,c.code,o.section`,
     [req.user.id, req.user.collegeId]
   );
@@ -50,9 +52,13 @@ router.get('/students', asyncHandler(async (req, res) => {
   const gradeLevel = req.query.gradeLevel === undefined
     ? null
     : validate(z.coerce.number().int().min(1).max(12), req.query.gradeLevel);
-  const collegeId = req.query.collegeId === undefined
+  const requestedCollege = req.query.collegeId === undefined
     ? null
     : validate(z.coerce.number().int().positive(), req.query.collegeId);
+  const collegeId = req.user.collegeId;
+  if (!collegeId || (requestedCollege && requestedCollege !== collegeId)) {
+    throw new HttpError(403, 'COLLEGE_FORBIDDEN', 'Only your own college is available');
+  }
   const result = await query(
     `SELECT u.id,u.email,u.full_name AS "fullName",sp.student_no AS "studentNo",
        sp.grade_level AS "gradeLevel",sp.additional_data AS "additionalData",
@@ -60,9 +66,9 @@ router.get('/students', asyncHandler(async (req, res) => {
      FROM users u JOIN student_profiles sp ON sp.user_id=u.id
      JOIN colleges c ON c.id=u.college_id
      WHERE u.role='student' AND u.is_active=TRUE
-       AND ($1::bigint IS NULL OR u.college_id=$1)
+       AND u.college_id=$1
        AND ($2::smallint IS NULL OR sp.grade_level=$2)
-     ORDER BY c.name,sp.grade_level NULLS LAST,u.full_name
+     ORDER BY c.name,sp.grade_level NULLS LAST,u.full_name,u.id
      LIMIT $3 OFFSET $4`,
     [collegeId, gradeLevel, limit, offset]
   );
@@ -70,14 +76,14 @@ router.get('/students', asyncHandler(async (req, res) => {
     query(
       `SELECT count(*)::int AS total FROM users u JOIN student_profiles sp ON sp.user_id=u.id
        WHERE u.role='student' AND u.is_active=TRUE
-         AND ($1::bigint IS NULL OR u.college_id=$1)
+         AND u.college_id=$1
          AND ($2::smallint IS NULL OR sp.grade_level=$2)`,
       [collegeId, gradeLevel]
     ),
     query(
       `SELECT DISTINCT c.id,c.name FROM colleges c
        JOIN users u ON u.college_id=c.id AND u.role='student' AND u.is_active=TRUE
-       ORDER BY c.name`
+       WHERE c.id=$1 ORDER BY c.name`, [collegeId]
     )
   ]);
   res.json({ data: result.rows.map((row) => ({
@@ -89,7 +95,7 @@ router.get('/students', asyncHandler(async (req, res) => {
 
 router.get('/offerings/:id/students', asyncHandler(async (req, res) => {
   const offeringId = validate(z.coerce.number().int().positive(), req.params.id);
-  await ownedOffering(offeringId, req.user.id);
+  await ownedOffering(offeringId, req.user);
   const result = await query(
     `SELECT u.id,u.full_name AS "fullName",sp.student_no AS "studentNo"
      FROM offering_students os JOIN users u ON u.id=os.student_id
@@ -113,7 +119,7 @@ router.get('/offerings/:id/attendance', asyncHandler(async (req, res) => {
     date: z.string().date(),
     period: z.coerce.number().int().min(1).max(20)
   }), req.query);
-  await ownedOffering(offeringId, req.user.id);
+  await ownedOffering(offeringId, req.user);
   const [sessionResult, result] = await Promise.all([
     query(
       `SELECT to_char(start_time, 'HH24:MI') AS "startTime",
@@ -138,7 +144,7 @@ router.get('/offerings/:id/attendance', asyncHandler(async (req, res) => {
 
 router.get('/offerings/:id/assessments', asyncHandler(async (req, res) => {
   const offeringId = validate(z.coerce.number().int().positive(), req.params.id);
-  await ownedOffering(offeringId, req.user.id);
+  await ownedOffering(offeringId, req.user);
   const result = await query(
     `SELECT a.id,a.title,a.assessment_type AS "assessmentType",a.max_marks AS "maxMarks",
       a.assessment_date AS "assessmentDate",count(am.student_id)::int AS marked
@@ -177,7 +183,7 @@ router.post('/offerings/:id/attendance', asyncHandler(async (req, res) => {
   if (input.date > databaseDate) {
     throw new HttpError(400, 'FUTURE_ATTENDANCE', 'Attendance cannot be recorded for a future date');
   }
-  await ownedOffering(offeringId, req.user.id);
+  await ownedOffering(offeringId, req.user);
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -224,7 +230,7 @@ router.post('/offerings/:id/assessments', asyncHandler(async (req, res) => {
     maxMarks: z.coerce.number().positive().max(99999),
     assessmentDate: z.string().date()
   }), req.body);
-  await ownedOffering(offeringId, req.user.id);
+  await ownedOffering(offeringId, req.user);
   const result = await query(
     `INSERT INTO assessments(offering_id,title,assessment_type,max_marks,assessment_date)
      VALUES($1,$2,$3,$4,$5) RETURNING id,title,assessment_type AS "assessmentType",
@@ -249,8 +255,8 @@ router.put('/assessments/:id/marks', asyncHandler(async (req, res) => {
   const assessment = await query(
     `SELECT a.id,a.max_marks,a.offering_id FROM assessments a
      JOIN course_offerings o ON o.id=a.offering_id
-     WHERE a.id=$1 AND o.faculty_id=$2`,
-    [assessmentId, req.user.id]
+     JOIN courses c ON c.id=o.course_id JOIN departments d ON d.id=c.department_id WHERE a.id=$1 AND o.faculty_id=$2 AND d.college_id=$3`,
+    [assessmentId, req.user.id, req.user.collegeId]
   );
   if (!assessment.rowCount) throw new HttpError(404, 'ASSESSMENT_NOT_FOUND', 'Assessment was not found');
   if (marks.some((mark) => mark.marksObtained > Number(assessment.rows[0].max_marks))) {
@@ -291,13 +297,13 @@ router.get('/assessments/:id/marks', asyncHandler(async (req, res) => {
     `SELECT am.student_id AS "studentId",am.marks_obtained AS "marksObtained"
      FROM assessment_marks am JOIN assessments a ON a.id=am.assessment_id
      JOIN course_offerings o ON o.id=a.offering_id
-     WHERE a.id=$1 AND o.faculty_id=$2`,
-    [assessmentId, req.user.id]
+     JOIN courses c ON c.id=o.course_id JOIN departments d ON d.id=c.department_id WHERE a.id=$1 AND o.faculty_id=$2 AND d.college_id=$3`,
+    [assessmentId, req.user.id, req.user.collegeId]
   );
   if (!result.rowCount) {
     const assessment = await query(
-      'SELECT 1 FROM assessments a JOIN course_offerings o ON o.id=a.offering_id WHERE a.id=$1 AND o.faculty_id=$2',
-      [assessmentId, req.user.id]
+      'SELECT 1 FROM assessments a JOIN course_offerings o ON o.id=a.offering_id JOIN courses c ON c.id=o.course_id JOIN departments d ON d.id=c.department_id WHERE a.id=$1 AND o.faculty_id=$2 AND d.college_id=$3',
+      [assessmentId, req.user.id, req.user.collegeId]
     );
     if (!assessment.rowCount) throw new HttpError(404, 'ASSESSMENT_NOT_FOUND', 'Assessment was not found');
   }
@@ -310,7 +316,7 @@ router.post('/offerings/:id/materials', asyncHandler(async (req, res) => {
     title: safeText(180),
     url: z.string().url().max(2048).refine((value) => ['https:', 'http:'].includes(new URL(value).protocol), 'URL must use HTTP or HTTPS')
   }), req.body);
-  await ownedOffering(offeringId, req.user.id);
+  await ownedOffering(offeringId, req.user);
   const result = await query(
     `INSERT INTO study_materials(offering_id,title,url,uploaded_by)
      VALUES($1,$2,$3,$4) RETURNING id,title,url,created_at AS "createdAt"`,
@@ -321,7 +327,7 @@ router.post('/offerings/:id/materials', asyncHandler(async (req, res) => {
 
 router.get('/offerings/:id/materials', asyncHandler(async (req, res) => {
   const offeringId = validate(z.coerce.number().int().positive(), req.params.id);
-  await ownedOffering(offeringId, req.user.id);
+  await ownedOffering(offeringId, req.user);
   const result = await query(
     `SELECT id,title,url,created_at AS "createdAt" FROM study_materials
      WHERE offering_id=$1 ORDER BY created_at DESC`,
@@ -332,7 +338,7 @@ router.get('/offerings/:id/materials', asyncHandler(async (req, res) => {
 
 router.get('/offerings/:id/analytics', asyncHandler(async (req, res) => {
   const offeringId = validate(z.coerce.number().int().positive(), req.params.id);
-  await ownedOffering(offeringId, req.user.id);
+  await ownedOffering(offeringId, req.user);
   const attendance = await query(
     `SELECT u.id,u.full_name AS "fullName",
        count(ar.session_id) FILTER (WHERE ar.status <> 'excused')::int AS classes,
