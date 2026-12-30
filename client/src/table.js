@@ -23,6 +23,15 @@ export function matchingRows(rows, columns, query, sort) {
   if (!sort) return matches;
   const { key, direction } = sort;
   return [...matches].sort((a, b) => {
+    // At-risk cells include counts and labels. Order by the underlying ratios.
+    if (key === 'scoreLabel' || key === 'attendance') {
+      const ratio = row => key === 'scoreLabel'
+        ? row.marks && row.marks.earned / row.marks.possible
+        : row.classes ? row.present / row.classes : null;
+      const left = ratio(a), right = ratio(b);
+      if (left == null || right == null) return Number(left == null) - Number(right == null);
+      return direction * (left - right);
+    }
     const x = a[key], y = b[key];
     if (['amount','amountDue','score','paid','balance','percentage'].includes(key) && x !== '' && y !== ''
         && Number.isFinite(Number(x)) && Number.isFinite(Number(y))) {

@@ -1,3 +1,4 @@
+import { atRiskList, validThreshold } from '../../server/src/lib/atRisk.js';
 import { attendanceStats, overallAttendance } from '../../server/src/lib/academics.js';
 
 // Public, fictional fixtures. Demo requests never reach the campus API.
@@ -81,6 +82,17 @@ export function demoRequest(path, { method = 'GET', token } = {}) {
     return { data: structuredClone(query.length >= 2 ? students : []) };
   }
   if (!route.startsWith('/' + role + '/')) throw new Error('This page is unavailable for this demo role.');
+  const risk = route.match(/^\/faculty\/offerings\/(\d+)\/at-risk$/);
+  if (risk) {
+    const selected = attendance.find(row => row.id === Number(risk[1]));
+    const threshold = url.searchParams.get('marksThreshold') ?? '40';
+    if (!selected || !validThreshold(threshold)) throw new Error('Check the course and marks threshold.');
+    const records = demoAnalytics(selected).map((row, i) => ({
+      ...row, earned: i % 5 === 4 ? null : [8100, 3800, 4000, 2900, 0][i % 5],
+      possible: i % 5 === 4 ? null : 10000
+    }));
+    return atRiskList(records, Number(threshold));
+  }
   if (route === '/faculty/students' || route === '/admin/students') {
     const grade = url.searchParams.get('gradeLevel');
     const data = users.filter(user => user.role === 'student' && (!grade || Number(grade) === user.gradeLevel));
@@ -113,11 +125,16 @@ export function demoRequest(path, { method = 'GET', token } = {}) {
   if (/^\/faculty\/offerings\/\d+\/(materials|attendance)$/.test(route)) return { data: [] };
   if (/^\/faculty\/offerings\/\d+\/analytics$/.test(route)) {
     const selected = attendance.find(row => row.id === Number(route.split('/')[3]));
-    const students = users.filter(user => user.role === 'student').map(({ id, fullName }, i) => {
-      const stats = attendanceStats(i === 0 && selected ? selected : attendance[i % attendance.length]);
-      return { id, fullName, ...stats, attendancePercentage: stats.percentage };
-    });
+    const students = demoAnalytics(selected);
     return { students, attendanceSummary: overallAttendance(students), averageMarks: 81 };
   }
   throw new Error('This view is unavailable in the read-only demo.');
+}
+
+function demoAnalytics(selected) {
+  return users.filter(user => user.role === 'student').map(({ id, fullName, studentNo }, i) => {
+    const counts = i === 0 ? selected : i === 4 ? {} : i % 3 === 0 ? { present: 7, absent: 3 } : attendance[i % attendance.length];
+    const stats = attendanceStats(counts || attendance[0]);
+    return { id, fullName, studentNo, ...stats, attendancePercentage: stats.percentage };
+  });
 }

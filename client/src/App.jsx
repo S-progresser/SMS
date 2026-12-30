@@ -4,7 +4,7 @@ import Papa from 'papaparse';
 import { QRCodeSVG } from 'qrcode.react';
 import { createDemoSession, demoLogin, demoRequest, isDemoToken } from './demoWorkspace.js';
 import {
-  Activity, BookOpen, CalendarDays, Check, ChevronDown, CircleDollarSign,
+  Activity, AlertTriangle, BookOpen, CalendarDays, Check, ChevronDown, CircleDollarSign,
   ClipboardCheck, GraduationCap, LayoutDashboard, LogOut, Megaphone, Printer,
   Eye, EyeOff, Menu, NotebookTabs, Plus, Search, ShieldCheck, Users, X
 } from 'lucide-react';
@@ -27,7 +27,7 @@ const navByRole = {
     ['overview', 'Overview', LayoutDashboard], ['students', 'Students', Users],
     ['assistant', 'Student assistant', Search], ['attendance', 'Attendance', ClipboardCheck],
     ['marks', 'Assessments & marks', NotebookTabs], ['materials', 'Study materials', BookOpen],
-    ['analytics', 'Student analytics', Activity], ['announcements', 'Announcements', Megaphone]
+    ['analytics', 'Student analytics', Activity], ['at-risk', 'At-risk list', AlertTriangle], ['announcements', 'Announcements', Megaphone]
   ],
   student: [
     ['overview', 'Overview', LayoutDashboard], ['attendance', 'My attendance', ClipboardCheck],
@@ -287,6 +287,7 @@ function Workspace({ token, user, setUser, onLogout }) {
   const page = allowed ? view : 'overview';
   const params = new URLSearchParams(allowed ? location.search : '');
   const section = params.get('section');
+  const threshold = page === 'at-risk' ? params.get('marksThreshold') ?? '40' : '40';
   const selectedOffering = user.role === 'faculty' && /^\d+$/.test(section) ? section : '';
   const [data, setData] = useState({});
   const courseFilter = data.courseFilter;
@@ -362,6 +363,8 @@ function Workspace({ token, user, setUser, onLogout }) {
             next.students = students.data;
             if (page === 'marks') next.assessments = (await request(`/faculty/offerings/${currentId}/assessments`, { token })).data;
             if (page === 'materials') next.materials = (await request(`/faculty/offerings/${currentId}/materials`, { token })).data;
+          } else if (page === 'at-risk') {
+            next.risk = await request(`/faculty/offerings/${currentId}/at-risk?marksThreshold=${encodeURIComponent(threshold)}`, { token });
           } else if (page === 'analytics') next.analytics = await request(`/faculty/offerings/${currentId}/analytics`, { token });
         }
         if (page === 'announcements') next.announcements = (await request('/faculty/announcements', { token })).data;
@@ -384,7 +387,7 @@ function Workspace({ token, user, setUser, onLogout }) {
       setData(next);
     } catch (reason) { setError(reason.message); }
     finally { setLoading(false); }
-  }, [token, user.role, user.collegeId, user.mustChangePassword, page, selectedOffering, refreshKey]);
+  }, [token, user.role, user.collegeId, user.mustChangePassword, page, selectedOffering, threshold, refreshKey]);
 
   useEffect(() => { load(); }, [load]);
   const refresh = (message) => { setNotice(message); setRefreshKey((key) => key + 1); window.setTimeout(() => setNotice(''), 3500); };
@@ -424,7 +427,7 @@ function Workspace({ token, user, setUser, onLogout }) {
           {isDemoToken(token) && <div className="demo-mode-banner" role="status"><ShieldCheck size={17} /> <span><strong>Read-only demo</strong> · You are viewing fictional campus data. Changes are disabled.</span><button type="button" onClick={onLogout}>Switch role</button></div>}
           <div className="page-heading">
             <div><div className="eyebrow">{user.role === 'admin' ? 'CAMPUS ADMINISTRATION' : user.role === 'faculty' ? 'TEACHING WORKSPACE' : 'STUDENT PORTAL'}</div><h1>{pageTitle(page, user.role)}</h1><p>{pageSubtitle(page, user.role)}</p></div>
-            {user.role === 'faculty' && data.offerings?.length > 0 && <label className="offering-select"><span>Course section</span><select value={data.selectedOffering} onChange={e => navigate(location.pathname + '?section=' + e.target.value)}>{data.offerings.map((item) => <option key={item.id} value={item.id}>{item.code} · {item.section}</option>)}</select><ChevronDown size={15} /></label>}
+            {user.role === 'faculty' && data.offerings?.length > 0 && <label className="offering-select"><span>Course section</span><select value={data.selectedOffering} onChange={e => navigate(location.pathname + '?section=' + e.target.value + (page === 'at-risk' ? '&marksThreshold=' + encodeURIComponent(threshold) : ''))}>{data.offerings.map((item) => <option key={item.id} value={item.id}>{item.code} · {item.section}</option>)}</select><ChevronDown size={15} /></label>}
           </div>
           {user.mustChangePassword && <ChangePassword token={token} user={user} setUser={setUser} />}
           {notice && <div className="toast"><Check size={17} />{notice}</div>}
@@ -969,6 +972,7 @@ function FacultyPage({ page, data, token, onRefresh }) {
   if (page === 'attendance') return <AttendanceTool students={data.students||[]} offeringId={data.selectedOffering} token={token} onRefresh={onRefresh} />;
   if (page === 'marks') return <MarksTool students={data.students||[]} assessments={data.assessments||[]} offeringId={data.selectedOffering} token={token} onRefresh={onRefresh} />;
   if (page === 'materials') return <MaterialsTool materials={data.materials||[]} offeringId={data.selectedOffering} token={token} onRefresh={onRefresh} />;
+  if (page === 'at-risk') return data.risk ? <AtRisk data={data.risk} section={data.selectedOffering}/> : null;
   return <Analytics data={data.analytics} />;
 }
 
@@ -1125,6 +1129,53 @@ function MaterialsTool({ materials, offeringId, token, onRefresh }) {
   return <div className="content-grid"><section className="panel"><PanelHeading title="Shared study materials" description="Resources available to students in this section." />
     {materials.length ? <div className="material-list">{materials.map((item)=><article className="material-row" key={item.id}><span className="material-icon"><BookOpen size={18}/></span><div><strong>{item.title}</strong><span>Added {new Date(item.createdAt).toLocaleDateString()}</span></div><a className="button button-quiet button-small" href={item.url} target="_blank" rel="noreferrer">Open ↗</a></article>)}</div>:<EmptyState title="No materials shared" text="Add a URL to a reading, document, or study resource."/>}
   </section><FormPanel title="Share a resource" description="Share a secure HTTP(S) link with your section." onSubmit={async(values)=>request(`/faculty/offerings/${offeringId}/materials`,{method:'POST',token,body:values})} onRefresh={onRefresh} fields={[{name:'title',label:'Resource title',placeholder:'Week 1 lecture notes',required:true},{name:'url',label:'Resource link',type:'url',placeholder:'https://…',required:true}]} submit="Share resource" /></div>;
+}
+
+function AtRisk({ data, section }) {
+  const [filter, setFilter] = useState('At risk');
+  const flagged = data.students.filter(s => s.reasons.length);
+  const incomplete = data.students.filter(s => !s.hasData || !s.marks);
+  const unknown = incomplete.filter(s => !s.hasData && !s.marks);
+  const groups = { 'At risk': flagged, 'Incomplete data': incomplete, 'Insufficient data': unknown };
+  const rows = groups[filter].map(s => {
+    const marks = s.marks;
+    const percent = marks?.lowMarks && marks.percentage >= data.marksThreshold
+      ? '<' + data.marksThreshold : marks?.percentage;
+    return {
+      ...s, reason: s.reasons.join(' + ') || (s.hasData || marks ? 'No flag' : 'Insufficient data'),
+      attendance: s.hasData ? attendanceLabel(s) + ' (' + s.present + '/' + s.classes + ')' : 'No counted attendance',
+      scoreLabel: marks ? percent + '% (' + marks.earned + '/' + marks.possible + ')' : 'No marks yet'
+    };
+  });
+  function apply(event) {
+    event.preventDefault();
+    const value = Number(event.currentTarget.elements.threshold.value);
+    navigate('/faculty/at-risk?section=' + section + '&marksThreshold=' + value);
+  }
+  return <>
+    <div className="stat-grid three-stats">
+      <StatCard label="At risk" value={flagged.length} note={'Of ' + data.enrolled + ' enrolled students'} icon={AlertTriangle} tone="amber"/>
+      <StatCard label="Low attendance" value={flagged.filter(s => s.warning).length} note="Below 75%" icon={ClipboardCheck}/>
+      <StatCard label="Low marks" value={flagged.filter(s => s.marks?.lowMarks).length} note={'Below ' + data.marksThreshold + '%'} icon={Activity} tone="violet"/>
+    </div>
+    <section className="panel">
+      <PanelHeading title="Students to review" description="Either measure can flag a student. Marks use total points earned out of all graded points. Missing results do not count as zero."/>
+      <div className="risk-controls">
+        <label>Show<select value={filter} onChange={e => setFilter(e.target.value)}>
+          {Object.entries(groups).map(([key, list]) => <option key={key} value={key}>{key} ({list.length})</option>)}
+        </select></label>
+        <form onSubmit={apply}>
+          <label>Marks threshold (%)<input type="number" name="threshold" required min="0" max="100" step="0.01" defaultValue={data.marksThreshold}/></label>
+          <button className="button button-primary">Apply</button>
+        </form>
+      </div>
+      {filter !== 'At risk' && <p className="muted">{filter === 'Incomplete data' ? 'Missing one or both measures. Students may also appear in At risk.' : 'Neither attendance nor marks are available. These students are excluded from the at-risk count.'}</p>}
+      <DataTable key={filter} rows={rows} columns={[[ 'fullName','Student'],['reason','Reason'],['attendance','Attendance'],['scoreLabel','Marks'],['studentNo','Student ID']]}
+        formatters={{fullName:value => <strong>{value}</strong>, reason:(value,s) => <span className={s.reasons.length ? 'text-danger' : 'muted'}>{value}</span>}}
+        empty={data.enrolled ? 'No students in this group' : 'No students enrolled'}
+        guidance={data.enrolled ? 'Check the other groups for missing records or adjust the marks threshold.' : 'Choose another course section.'}/>
+    </section>
+  </>;
 }
 
 function Analytics({ data }) {
@@ -1502,13 +1553,13 @@ function initials(s='') { return s.trim().split(/\s+/).slice(0,2).map((part)=>pa
 function capitalize(value='') { return String(value).replaceAll('_',' ').replace(/\b\w/g,(char)=>char.toUpperCase()); }
 function money(value,currency='INR') { return new Intl.NumberFormat(undefined,{style:'currency',currency:currency||'INR',maximumFractionDigits:2}).format(Number(value)||0); }
 function pageTitle(page,role) {
-  const labels={overview:role==='student'?'Welcome back':role==='faculty'?'Good morning':'Campus overview',colleges:'Colleges & campuses',students:'Student records',departments:'Academic departments',courses:'Course catalog',users:'People & accounts',offerings:'Course sections',fees:role==='student'?'My fees':'Fees & examinations',announcements:'Campus announcements',attendance:role==='student'?'Attendance overview':'Daily attendance',marks:'Assessments & marks',materials:'Study materials',analytics:'Student analytics',exams:'Exam schedule',grades:role==='student'?'Course marks & GPA':'Grades & GPA','service-registration':'Student Service Registration',assistant:'Student records assistant'};
+  const labels={overview:role==='student'?'Welcome back':role==='faculty'?'Good morning':'Campus overview',colleges:'Colleges & campuses',students:'Student records',departments:'Academic departments',courses:'Course catalog',users:'People & accounts',offerings:'Course sections',fees:role==='student'?'My fees':'Fees & examinations',announcements:'Campus announcements',attendance:role==='student'?'Attendance overview':'Daily attendance',marks:'Assessments & marks',materials:'Study materials','at-risk':'At-risk students',analytics:'Student analytics',exams:'Exam schedule',grades:role==='student'?'Course marks & GPA':'Grades & GPA','service-registration':'Student Service Registration',assistant:'Student records assistant'};
   return labels[page]||'Campus workspace';
 }
 function pageSubtitle(page,role) {
   const content={
     admin:{overview:'A clear view of your academic community.',colleges:'Create colleges and campuses, then assign college admins.',students:'Browse student records by class and college, including imported CSV fields.',departments:'Organize the departments that power your campus.',courses:'Build and maintain the academic course catalog.',users:'Manage college admins, faculty, student accounts, and CSV imports.',offerings:'Connect courses, terms, faculty, and students.',fees:'Manage fee structures and published exam schedules.',announcements:'Share important updates with your campus community.','service-registration':'Set the academic year for the ₹100 annual service registration and review requests.',assistant:'Look up students in your authorized scope. Contact and address data stay inside this application.'},
-    faculty:{overview:'Your courses, students, and teaching tools.',students:'Browse students across colleges and inspect their imported CSV fields.',assistant:'Search your assigned students. Contact and address data stay inside this application.',attendance:'Record date-wise attendance for your assigned section.',marks:'Manage assessments and record student scores.',materials:'Share helpful learning resources with students.',analytics:'Understand attendance and assessment trends.'},
+    faculty:{overview:'Your courses, students, and teaching tools.',students:'Browse students across colleges and inspect their imported CSV fields.',assistant:'Search your assigned students. Contact and address data stay inside this application.',attendance:'Record date-wise attendance for your assigned section.',marks:'Manage assessments and record student scores.',materials:'Share helpful learning resources with students.','at-risk':'Review attendance and marks for the selected section.',analytics:'Understand attendance and assessment trends.'},
     student:{overview:'A little progress each day adds up.',attendance:'Track each class record, subject attendance, and shortages.',exams:'Know what’s coming and plan your study time.',grades:'Review assessment marks and academic progress for each course.',fees:'See your invoices, payment history, balances, and printable receipts.','service-registration':'Submit your annual service registration request and view its payment status.',materials:'Find resources shared by your course faculty.',announcements:'The latest updates from your campus.'}
   };
   return content[role]?.[page]||'Your academic workspace, all in one place.';

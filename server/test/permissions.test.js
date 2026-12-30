@@ -78,3 +78,15 @@ test('status changes reject self-disable and cannot update a foreign account', a
     assert.equal((await response.json()).user.isActive, isActive);
   }
 });
+
+test('at-risk endpoint checks faculty, college, assignment and threshold', async t => {
+  const call = await client(t, (sql, args) => {
+    assert.deepEqual(args, [42,12,7]);
+    assert.match(sql, /o.faculty_id=\$2 AND d.college_id=\$3/);
+    return { rows: [], rowCount: 0 };
+  });
+  const path = 'faculty/offerings/42/at-risk';
+  for (const role of ['student','admin']) assert.equal((await call(role,path)).status,403);
+  assert.equal((await call('faculty',path + '?marksThreshold=200')).status,400);
+  assert.equal((await call('faculty',path)).status,404);
+});

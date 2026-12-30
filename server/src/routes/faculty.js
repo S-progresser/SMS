@@ -1,3 +1,4 @@
+import { atRiskList, validThreshold } from '../lib/atRisk.js';
 import { Router } from 'express';
 import { pool, query } from '../db/pool.js';
 import { asyncHandler, HttpError } from '../lib/errors.js';
@@ -334,6 +335,37 @@ router.get('/offerings/:id/materials', asyncHandler(async (req, res) => {
     [offeringId]
   );
   res.json({ data: result.rows.map((row) => ({ ...row, id: Number(row.id) })) });
+}));
+
+router.get('/offerings/:id/at-risk', asyncHandler(async (req, res) => {
+  const offeringId = validate(z.coerce.number().int().positive(), req.params.id);
+  const raw = req.query.marksThreshold ?? '40';
+  if (!validThreshold(raw)) throw new HttpError(400, 'INVALID_THRESHOLD', 'Enter a marks threshold from 0 to 100 with up to two decimal places.');
+  await ownedOffering(offeringId, req.user);
+  // Aggregate independently so adding an assessment cannot multiply attendance.
+  const result = await query(
+    `WITH periods AS (
+       SELECT ar.student_id,
+         count(*) FILTER (WHERE ar.status='present')::int AS present,
+         count(*) FILTER (WHERE ar.status='absent')::int AS absent
+       FROM attendance_sessions s JOIN attendance_records ar ON ar.session_id=s.id
+       WHERE s.offering_id=$1 GROUP BY ar.student_id
+     ), scores AS (
+       SELECT am.student_id, sum(am.marks_obtained * 100)::bigint AS earned,
+         sum(a.max_marks * 100)::bigint AS possible
+       FROM assessments a JOIN assessment_marks am ON am.assessment_id=a.id
+       WHERE a.offering_id=$1 GROUP BY am.student_id
+     )
+     SELECT u.id,u.full_name AS "fullName",sp.student_no AS "studentNo",
+       coalesce(p.present,0) AS present,coalesce(p.absent,0) AS absent,m.earned,m.possible
+     FROM offering_students os JOIN course_offerings o ON o.id=os.offering_id
+     JOIN courses c ON c.id=o.course_id JOIN departments d ON d.id=c.department_id
+     JOIN users u ON u.id=os.student_id JOIN student_profiles sp ON sp.user_id=u.id
+     LEFT JOIN periods p ON p.student_id=u.id LEFT JOIN scores m ON m.student_id=u.id
+     WHERE o.id=$1 AND o.faculty_id=$2 AND d.college_id=$3 AND u.college_id=$3 AND u.role='student'
+     ORDER BY u.full_name,u.id`, [offeringId, req.user.id, req.user.collegeId]
+  );
+  res.json(atRiskList(result.rows, Number(raw)));
 }));
 
 router.get('/offerings/:id/analytics', asyncHandler(async (req, res) => {
