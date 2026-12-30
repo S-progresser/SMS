@@ -49,10 +49,10 @@ router.get('/dashboard', asyncHandler(async (req, res) => {
     ),
     query(
       `SELECT a.id,a.title,a.body,a.audience,a.created_at AS "createdAt"
-       FROM announcements a WHERE a.college_id=$3
+       FROM announcements a WHERE a.college_id=$1
          AND (a.audience IN ('all','students')
            OR (a.audience='department' AND a.department_id=$2))
-       ORDER BY a.created_at DESC LIMIT 5`, [req.user.id, req.user.departmentId, req.user.collegeId]
+       ORDER BY a.created_at DESC LIMIT 5`, [req.user.collegeId, req.user.departmentId]
     )
   ]);
   res.json({
@@ -241,10 +241,10 @@ router.get('/announcements', asyncHandler(async (req, res) => {
   const result = await query(
     `SELECT a.id,a.title,a.body,a.created_at AS "createdAt",u.full_name AS author
      FROM announcements a JOIN users u ON u.id=a.created_by
-     WHERE a.college_id=$3 AND (a.audience IN ('all','students')
+     WHERE a.college_id=$1 AND (a.audience IN ('all','students')
        OR (a.audience='department' AND a.department_id=$2))
      ORDER BY a.created_at DESC`,
-    [req.user.id, req.user.departmentId, req.user.collegeId]
+    [req.user.collegeId, req.user.departmentId]
   );
   res.json({ data: result.rows.map((row) => ({ ...row, id: Number(row.id) })) });
 }));

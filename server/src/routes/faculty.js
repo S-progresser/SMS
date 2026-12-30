@@ -25,7 +25,7 @@ router.get('/offerings', asyncHandler(async (req, res) => {
      LEFT JOIN offering_students os ON os.offering_id=o.id
      JOIN departments d ON d.id=c.department_id
      WHERE o.faculty_id=$1 AND d.college_id=$2
-     GROUP BY o.id,t.name,c.code,c.title,c.credits,c.semester
+     GROUP BY o.id,t.name,t.starts_on,c.code,c.title,c.credits,c.semester
      ORDER BY t.starts_on DESC,c.code,o.section`,
     [req.user.id, req.user.collegeId]
   );
