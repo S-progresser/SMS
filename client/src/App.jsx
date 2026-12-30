@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useRef, useMemo, useState } from 'react';
-import { allPages, matchingRows, cellText, csvCell, tableCsv } from './table.js';
+import { attendanceLabel, allPages, matchingRows, cellText, csvCell, tableCsv } from './table.js';
 import Papa from 'papaparse';
 import { QRCodeSVG } from 'qrcode.react';
 import { createDemoSession, demoLogin, demoRequest, isDemoToken } from './demoWorkspace.js';
@@ -1129,15 +1129,15 @@ function MaterialsTool({ materials, offeringId, token, onRefresh }) {
 
 function Analytics({ data }) {
   const students = data?.students || [];
-  const avg = students.length ? Math.round(students.reduce((sum,item)=>sum+item.attendancePercentage,0)/students.length) : 0;
-  return <><div className="stat-grid three-stats"><StatCard label="Enrolled students" value={students.length} note="In this course section" icon={Users} tone="blue"/><StatCard label="Average attendance" value={`${avg}%`} note="Across enrolled students" icon={ClipboardCheck} tone={greenTone(avg)}/><StatCard label="Average assessment" value={`${data?.averageMarks||0}%`} note="Across marked assessments" icon={Activity} tone="violet"/></div>
-    <section className="panel"><PanelHeading title="Student performance" description="Attendance and assessment overview for this section."/><DataTable rows={students} columns={[['fullName','Student'],['classes','Classes'],['present','Present'],['attendancePercentage','Attendance']]} formatters={{fullName:(v,row)=><div className="table-person"><span className="user-avatar tiny student">{initials(v)}</span><strong>{v}</strong></div>,attendancePercentage:(value)=><div className="progress-cell"><div className="progress-track"><span className={value<75?'shortage':''} style={{width:`${value}%`}}/></div><span className={value<75?'text-danger':''}>{value}%</span></div>}} empty="No student performance data yet."/></section>
+  const summary = data?.attendanceSummary;
+  return <><div className="stat-grid three-stats"><StatCard label="Enrolled students" value={students.length} note="In this course section" icon={Users} tone="blue"/><StatCard label="Overall attendance" value={attendanceLabel(summary)} note="Across counted student periods" icon={ClipboardCheck} tone={summary?.warning ? 'amber' : summary?.hasData ? 'green' : 'blue'}/><StatCard label="Average assessment" value={`${data?.averageMarks||0}%`} note="Across marked assessments" icon={Activity} tone="violet"/></div>
+    <section className="panel"><PanelHeading title="Student performance" description="Attendance and assessment overview for this section."/><DataTable rows={students} columns={[['fullName','Student'],['classes','Classes'],['present','Present'],['attendancePercentage','Attendance']]} formatters={{fullName:(v,row)=><div className="table-person"><span className="user-avatar tiny student">{initials(v)}</span><strong>{v}</strong></div>,attendancePercentage: (_,row) => <AttendanceProgress row={row}/>}} empty="No student performance data yet."/></section>
   </>;
 }
 
 function StudentPage({ page, data, token, onRefresh, onNavigate, user, courseFilter }) {
   let scoped = data;
-  if (courseFilter && page === 'attendance') scoped = { ...data, data: (data.data || []).filter(row => row.id === courseFilter.id), absentClasses: (data.absentClasses || []).filter(row => row.offeringId === courseFilter.id) };
+  if (courseFilter && page === 'attendance') scoped = { ...data, attendanceSummary: data.data?.find(row => row.id === courseFilter.id), data: (data.data || []).filter(row => row.id === courseFilter.id), absentClasses: (data.absentClasses || []).filter(row => row.offeringId === courseFilter.id) };
   if (courseFilter && page === 'grades') scoped = { ...data, data: (data.data || []).filter(row => row.offeringId === courseFilter.id) };
   if (courseFilter && page === 'materials') scoped = { ...data, data: (data.data || []).filter(row => row.code === courseFilter.code && row.section === courseFilter.section) };
   return <>
@@ -1148,7 +1148,7 @@ function StudentPage({ page, data, token, onRefresh, onNavigate, user, courseFil
 
 function StudentPageContent({ page, data, token, onRefresh, onNavigate, user }) {
   if (page === 'overview') return <StudentOverview data={data} user={user} onNavigate={onNavigate}/>;
-  if (page === 'attendance') return <StudentAttendance data={data.data||[]} absentClasses={data.absentClasses}/>;
+  if (page === 'attendance') return <StudentAttendance summary={data.attendanceSummary} data={data.data||[]} absentClasses={data.absentClasses}/>;
   if (page === 'exams') return <section className="panel"><PanelHeading title="Upcoming exams" description="Your published examination schedule."/><DataTable rows={data.data||[]} columns={[['scheduledAt','Date & time'],['code','Course'],['title','Examination'],['examType','Type'],['room','Room']]} formatters={{scheduledAt:(value)=><span className="exam-date">{new Date(value).toLocaleString([], {dateStyle:'medium',timeStyle:'short'})}</span>,examType:capitalize}} empty="No exams scheduled for your courses."/></section>;
   if (page === 'grades') return <Grades data={data}/>;
   if (page === 'fees') return <FeeStatus data={data.data||[]}/>;
@@ -1204,7 +1204,6 @@ function StudentServiceRegistration({ data, token, onRefresh }) {
 
 function StudentOverview({ data, user, onNavigate }) {
   const attendance=data.attendance||[];
-  const average=attendance.length?Math.round(attendance.reduce((sum,item)=>sum+item.percentage,0)/attendance.length):0;
   return <>
     <section className="student-identity">
       <div className="identity-pattern" aria-hidden="true" />
@@ -1220,7 +1219,7 @@ function StudentOverview({ data, user, onNavigate }) {
         <div className="course-directory-head"><span>Course</span><span>Attendance</span><span>Quick access</span></div>
         {attendance.map((course, index) => <article className="course-directory-row" key={course.id || course.code}>
           <div className="directory-course"><span className={'directory-icon tone-' + index % 3}><BookOpen size={19}/></span><div><strong>{course.title}</strong><small>{course.code}{course.section ? ' · Section ' + course.section : ''}</small></div></div>
-          <div className={'directory-attendance' + (course.warning ? ' is-warning' : '')}><strong>{course.classes ? course.percentage + '%' : 'No records'}</strong>{course.classes > 0 && <span className="directory-track"><i style={{ width: Math.min(100, Math.max(0, Number(course.percentage))) + '%' }}/></span>}</div>
+          <div className={'directory-attendance' + (course.warning ? ' is-warning' : '')}><strong>{attendanceLabel(course)}</strong>{course.classes > 0 && <span className="directory-track"><i style={{ width: Math.min(100, Math.max(0, Number(course.percentage))) + '%' }}/></span>}</div>
           <div className="directory-actions">
             <button onClick={() => onNavigate('materials', course)}>Resources</button>
             <button onClick={() => onNavigate('attendance', course)}>Attendance</button>
@@ -1229,13 +1228,28 @@ function StudentOverview({ data, user, onNavigate }) {
         </article>)}
       </div> : <EmptyState title="No courses enrolled" text="Your enrolled courses will appear here."/>}
     </section>
-    <div className="stat-grid three-stats"><StatCard label="Attendance average" value={`${average}%`} note={data.attendanceShortages?`${data.attendanceShortages} subject(s) below 75%`:'You’re on track this semester'} icon={ClipboardCheck} tone={data.attendanceShortages?'amber':'green'} onClick={()=>onNavigate('attendance')}/><StatCard label="Upcoming exams" value={(data.upcomingExams||[]).length} note="Published exam schedules" icon={CalendarDays} tone="blue" onClick={()=>onNavigate('exams')}/><StatCard label="Fee invoices" value={(data.fees||[]).length} note="View payments and due dates" icon={CircleDollarSign} tone="violet" onClick={()=>onNavigate('fees')}/></div>
+    <div className="stat-grid three-stats"><StatCard label="Overall attendance" value={attendanceLabel(data.attendanceSummary)} note={!data.attendanceSummary?.hasData ? "No counted classes yet" : data.attendanceShortages?`${data.attendanceShortages} subject(s) below 75%`:'You’re on track this semester'} icon={ClipboardCheck} tone={!data.attendanceSummary?.hasData?'blue':data.attendanceShortages?'amber':'green'} onClick={()=>onNavigate('attendance')}/><StatCard label="Upcoming exams" value={(data.upcomingExams||[]).length} note="Published exam schedules" icon={CalendarDays} tone="blue" onClick={()=>onNavigate('exams')}/><StatCard label="Fee invoices" value={(data.fees||[]).length} note="View payments and due dates" icon={CircleDollarSign} tone="violet" onClick={()=>onNavigate('fees')}/></div>
     <section className="panel"><PanelHeading title="Coming up" description="Your next scheduled exams." action={<button className="text-button" onClick={()=>onNavigate('exams')}>All exams →</button>}/>{data.upcomingExams?.length?<div className="upcoming-list">{data.upcomingExams.map((exam)=><div className="upcoming-row" key={exam.id}><div className="date-block"><strong>{new Date(exam.scheduledAt).getDate()}</strong><span>{new Date(exam.scheduledAt).toLocaleString('en',{month:'short'})}</span></div><div><strong>{exam.title}</strong><p>{exam.code} · {exam.room||'Room TBA'}</p></div></div>)}</div>:<EmptyState title="No exams coming up" text="New schedules will appear here."/>}</section>
     <section className="panel"><PanelHeading title="Latest announcements" description="Stay up to date with campus news." action={<button className="text-button" onClick={()=>onNavigate('announcements')}>View notices →</button>}/>{data.announcements?.length?<div className="announcement-preview">{data.announcements.slice(0,2).map((item)=><div key={item.id}><span className="notice-icon"><Megaphone size={15}/></span><div><strong>{item.title}</strong><p>{item.body}</p></div></div>)}</div>:<EmptyState title="All caught up" text="There are no new announcements."/>}</section>
   </>;
 }
 
-function StudentAttendance({ data, absentClasses }) {
+function AttendanceProgress({ row }) {
+  if (!row.hasData) return <span className="muted">No data</span>;
+  return <div className="progress-cell">
+    <div className="progress-track"><span className={row.warning ? 'shortage' : ''} style={{ width: row.percentage + '%' }}/></div>
+    <strong className={row.warning ? 'text-danger' : ''}>{attendanceLabel(row)}</strong>
+  </div>;
+}
+
+function attendanceAdvice({ classesNeeded, canMiss }) {
+  if (classesNeeded != null) return 'Attend the next ' + classesNeeded + (classesNeeded === 1 ? ' class' : ' classes');
+  if (canMiss == null) return 'No counted classes yet';
+  if (!canMiss) return 'Cannot miss a class';
+  return 'Can miss ' + canMiss + (canMiss === 1 ? ' class' : ' classes');
+}
+
+function StudentAttendance({ data, absentClasses, summary }) {
   const [expandedOffering, setExpandedOffering] = useState(null);
   const shortages=data.filter((item)=>item.warning).length;
   const absentList = Array.isArray(absentClasses)
@@ -1253,31 +1267,32 @@ function StudentAttendance({ data, absentClasses }) {
             }))
         )
         .sort((a, b) => String(b.classDate).localeCompare(String(a.classDate)) || b.period - a.period);
-  return <><div className="attendance-summary"><div><span className="summary-icon"><ClipboardCheck size={19}/></span><div><strong>{data.length?Math.round(data.reduce((sum,item)=>sum+item.percentage,0)/data.length):0}%</strong><span>Average attendance</span></div></div><div className={shortages?'shortage-summary':''}><span className="summary-icon"><Activity size={19}/></span><div><strong>{shortages}</strong><span>Subjects below 75%</span></div></div><div><span className="summary-icon"><CalendarDays size={19}/></span><div><strong>{absentList.length}</strong><span>Absent classes</span></div></div><p>Excused periods are excluded from the percentage calculation.</p></div>
+  return <><div className="attendance-summary"><div><span className="summary-icon"><ClipboardCheck size={19}/></span><div><strong>{attendanceLabel(summary)}</strong><span>Overall attendance</span></div></div><div className={shortages?'shortage-summary':''}><span className="summary-icon"><Activity size={19}/></span><div><strong>{shortages}</strong><span>Subjects below 75%</span></div></div><div><span className="summary-icon"><CalendarDays size={19}/></span><div><strong>{absentList.length}</strong><span>Absent classes</span></div></div><p>Excused periods are excluded from the percentage calculation.</p></div>
+    <section className="panel"><PanelHeading title="Attendance by subject" description="The 75% target assumes consecutive counted classes. Excused periods do not count."/><DataTable
+      rows={data.map(item => ({ ...item, subject: item.code + ' · ' + item.title, attended: item.present + ' / ' + item.classes,
+        advice: attendanceAdvice(item.calculator), status: !item.hasData ? 'No data' : item.warning ? 'Shortage' : 'On track', records: item.sessions?.length ?? 0 }))}
+      columns={[['subject','Subject'],['advice','75% target'],['attended','Classes attended'],['percentage','Attendance'],['status','Status'],['records','Class records']]}
+      empty="Attendance will appear after your faculty marks a class."
+      formatters={{
+        advice: value => <span className="attendance-advice">{value}</span>,
+        subject: (_,item) => <div className="subject-cell"><strong>{item.code}</strong><span>{item.title}</span></div>,
+        percentage: (_,item) => <AttendanceProgress row={item}/>,
+        status: value => <StatusPill value={value}/>,
+        records: (_,item) => <button className="text-button" aria-expanded={expandedOffering===item.id}
+          onClick={()=>setExpandedOffering(expandedOffering===item.id?null:item.id)}>{expandedOffering===item.id?'Hide':'View'} records</button>
+      }}
+      detail={item => expandedOffering===item.id&&<tr className="attendance-detail-row"><td colSpan="6">{item.sessions?.length?<div className="attendance-session-list">{item.sessions.map((session,index)=><div className="attendance-session" key={`${session.classDate}-${session.period}-${index}`}><div className="attendance-session-meta"><strong>{new Date(`${session.classDate}T00:00:00`).toLocaleDateString()} · Period {session.period}</strong><span>{formatClassTime(session.startTime,session.endTime)}</span></div><StatusPill value={capitalize(session.status)}/></div>)}</div>:<p className="muted">No individual class records are available for this course yet.</p>}</td></tr>} /></section>
     <section className="panel"><PanelHeading title="Absent classes" description="Classes where you were marked absent and their class timing."/>{absentList.length ? <DataTable
       rows={absentList.map(item => ({ ...item, subject: [item.code,item.title,item.section].filter(Boolean).join(' · '),
         timing: formatClassTime(item.startTime,item.endTime), status:'Absent' }))}
       columns={[['subject','Class'],['classDate','Date'],['period','Period'],['timing','Class timing'],['status','Status']]}
       formatters={{classDate: value => new Date(value + 'T00:00:00').toLocaleDateString(), status: value => <StatusPill value={value}/>}} />:<EmptyState title="No absences recorded" text="You have not been marked absent in any recorded class."/>}</section>
-    <section className="panel"><PanelHeading title="Attendance by subject" description="Present periods divided by all non-excused periods. Expand a course to review each recorded class."/><DataTable
-      rows={data.map(item => ({ ...item, subject: item.code + ' · ' + item.title, attended: item.present + ' / ' + item.classes,
-        status: item.warning ? 'Shortage' : 'On track', records: item.sessions?.length ?? 0 }))}
-      columns={[['subject','Subject'],['attended','Classes attended'],['percentage','Attendance'],['status','Status'],['records','Class records']]}
-      empty="Attendance will appear after your faculty marks a class."
-      formatters={{
-        subject: (_,item) => <div className="subject-cell"><strong>{item.code}</strong><span>{item.title}</span></div>,
-        percentage: (value,item) => <div className="progress-cell"><div className="progress-track"><span className={item.warning?'shortage':''} style={{width:`${value}%`}}/></div><strong className={item.warning?'text-danger':''}>{value}%</strong></div>,
-        status: value => <StatusPill value={value}/>,
-        records: (_,item) => <button className="text-button" aria-expanded={expandedOffering===item.id}
-          onClick={()=>setExpandedOffering(expandedOffering===item.id?null:item.id)}>{expandedOffering===item.id?'Hide':'View'} records</button>
-      }}
-      detail={item => expandedOffering===item.id&&<tr className="attendance-detail-row"><td colSpan="5">{item.sessions?.length?<div className="attendance-session-list">{item.sessions.map((session,index)=><div className="attendance-session" key={`${session.classDate}-${session.period}-${index}`}><div className="attendance-session-meta"><strong>{new Date(`${session.classDate}T00:00:00`).toLocaleDateString()} · Period {session.period}</strong><span>{formatClassTime(session.startTime,session.endTime)}</span></div><StatusPill value={capitalize(session.status)}/></div>)}</div>:<p className="muted">No individual class records are available for this course yet.</p>}</td></tr>} /></section>
   </>;
 }
 
 function AttendanceBars({ rows }) {
   if (!rows.length) return <EmptyState title="No attendance recorded" text="Your subject attendance will appear here." />;
-  return <div className="attendance-bars">{rows.map((item)=><div className="attendance-bar-row" key={`${item.code}-${item.section}`}><div className="attendance-bar-label"><strong>{item.code}</strong><span>{item.title}</span><b className={item.warning?'text-danger':''}>{item.percentage}%</b></div><div className="progress-track"><span className={item.warning?'shortage':''} style={{width:`${item.percentage}%`}}/></div>{item.warning&&<small>Below the 75% attendance requirement</small>}</div>)}</div>;
+  return <div className="attendance-bars">{rows.map((item)=><div className="attendance-bar-row" key={`${item.code}-${item.section}`}><div className="attendance-bar-label"><strong>{item.code}</strong><span>{item.title}</span><b className={item.warning?'text-danger':''}>{attendanceLabel(item)}</b></div><div className="progress-track"><span className={item.warning?'shortage':''} style={{width:`${item.percentage}%`}}/></div>{item.warning&&<small>Below the 75% attendance requirement</small>}</div>)}</div>;
 }
 
 function Grades({ data }) {
@@ -1486,7 +1501,6 @@ function Loading() {
 function initials(s='') { return s.trim().split(/\s+/).slice(0,2).map((part)=>part[0]||'').join('').toUpperCase()||'U'; }
 function capitalize(value='') { return String(value).replaceAll('_',' ').replace(/\b\w/g,(char)=>char.toUpperCase()); }
 function money(value,currency='INR') { return new Intl.NumberFormat(undefined,{style:'currency',currency:currency||'INR',maximumFractionDigits:2}).format(Number(value)||0); }
-function greenTone(value) { return value>=75?'green':value>=50?'amber':'rose'; }
 function pageTitle(page,role) {
   const labels={overview:role==='student'?'Welcome back':role==='faculty'?'Good morning':'Campus overview',colleges:'Colleges & campuses',students:'Student records',departments:'Academic departments',courses:'Course catalog',users:'People & accounts',offerings:'Course sections',fees:role==='student'?'My fees':'Fees & examinations',announcements:'Campus announcements',attendance:role==='student'?'Attendance overview':'Daily attendance',marks:'Assessments & marks',materials:'Study materials',analytics:'Student analytics',exams:'Exam schedule',grades:role==='student'?'Course marks & GPA':'Grades & GPA','service-registration':'Student Service Registration',assistant:'Student records assistant'};
   return labels[page]||'Campus workspace';

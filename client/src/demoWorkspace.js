@@ -1,3 +1,5 @@
+import { attendanceStats, overallAttendance } from '../../server/src/lib/academics.js';
+
 // Public, fictional fixtures. Demo requests never reach the campus API.
 const prefix = 'campusly-demo-v1:';
 const roles = ['admin', 'faculty', 'student'];
@@ -32,10 +34,16 @@ for (const [index, fullName] of ['Dev Shah', 'Priya Das', 'Neha Rao', 'Aarav Jai
   users.push({ ...users[3], id: index + 5, fullName, email: 'student' + (index + 3) + '@college.example',
     studentNo: 'DEMO' + String(index + 3).padStart(3, '0'), gradeLevel: index % 2 + 1 });
 }
-const attendance = offerings.map((item, i) => ({
-  ...item, present: [22, 19, 24][i], classes: 25, percentage: [88, 76, 96][i],
-  warning: false, sessions: []
-}));
+const attendance = offerings.map((item, i) => {
+  const present = [22, 19, 24][i];
+  const stats = attendanceStats({ present, absent: 25 - present, excused: 1 });
+  const sessions = Array.from({ length: 26 }, (_, day) => ({
+    classDate: '2026-10-' + String(26 - day).padStart(2, '0'), period: i + 1,
+    status: day === 0 ? 'excused' : day <= stats.absent ? 'absent' : 'present'
+  }));
+  return { ...item, ...stats, sessions };
+});
+const attendanceSummary = overallAttendance(attendance);
 const announcements = [
   { id: 1, title: 'Library extended hours', body: 'The library will stay open until 8 PM during assessment week.', audience: 'Everyone' },
   { id: 2, title: 'Semester project review', body: 'Course project reviews are scheduled for the coming week.', audience: 'Everyone' }
@@ -86,8 +94,11 @@ export function demoRequest(path, { method = 'GET', token } = {}) {
     '/admin/fees': { data: [] }, '/admin/exams': { data: exams }, '/admin/invoices': { data: [] },
     '/admin/service-registration': { settings: [], registrations: [], colleges: [college] },
     '/faculty/offerings': { data: offerings }, '/faculty/announcements': { data: announcements },
-    '/student/dashboard': { attendance, attendanceShortages: 0, upcomingExams: exams, fees: [], announcements },
-    '/student/attendance': { data: attendance, absentClasses: [] },
+    '/student/dashboard': { attendance, attendanceSummary, attendanceShortages: attendance.filter(row => row.warning).length, upcomingExams: exams, fees: [], announcements },
+    '/student/attendance': { data: attendance, attendanceSummary,
+      absentClasses: attendance.flatMap(({id, code, title, section, sessions}) =>
+        sessions.filter(s => s.status === 'absent').map(s => ({ ...s, offeringId: id, code, title, section })))
+        .sort((a, b) => b.classDate.localeCompare(a.classDate) || b.period - a.period) },
     '/student/exams': { data: exams }, '/student/grades': { cgpa: null, data: [] },
     '/student/fees': { data: [] }, '/student/materials': { data: [] },
     '/student/announcements': { data: announcements }, '/student/service-registration': { data: [] }
@@ -100,10 +111,13 @@ export function demoRequest(path, { method = 'GET', token } = {}) {
   if (route === '/faculty/assessments/1/marks')
     return { data: [{ studentId: 3, marksObtained: 80 }, { studentId: 4, marksObtained: 82 }] };
   if (/^\/faculty\/offerings\/\d+\/(materials|attendance)$/.test(route)) return { data: [] };
-  if (/^\/faculty\/offerings\/\d+\/analytics$/.test(route)) return {
-    students: users.filter(user => user.role === 'student').map(({ id, fullName }, i) =>
-      ({ id, fullName, classes: 25, present: attendance[i % attendance.length].present, attendancePercentage: attendance[i % attendance.length].percentage })),
-    averageMarks: 81
-  };
+  if (/^\/faculty\/offerings\/\d+\/analytics$/.test(route)) {
+    const selected = attendance.find(row => row.id === Number(route.split('/')[3]));
+    const students = users.filter(user => user.role === 'student').map(({ id, fullName }, i) => {
+      const stats = attendanceStats(i === 0 && selected ? selected : attendance[i % attendance.length]);
+      return { id, fullName, ...stats, attendancePercentage: stats.percentage };
+    });
+    return { students, attendanceSummary: overallAttendance(students), averageMarks: 81 };
+  }
   throw new Error('This view is unavailable in the read-only demo.');
 }

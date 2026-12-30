@@ -1,7 +1,14 @@
+export function attendanceLabel(row) {
+  if (!row?.hasData) return 'No data';
+  if (row.warning && row.percentage === 75) return '<75%';
+  return row.percentage.toFixed(1) + '%';
+}
+
 // Apply the page window only after matching and ordering the full result set.
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
 export function cellText(row, key) {
+  if ((key === 'attendancePercentage' || key === 'percentage') && row.calculator) return attendanceLabel(row);
   const value = row[key];
   if (key === 'isActive') return value ? 'Active' : 'Inactive';
   if (key === 'payments') return value?.map(p => p.reference || '#' + p.id).join(', ') || '';

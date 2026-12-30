@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { pool, query } from '../db/pool.js';
 import { asyncHandler, HttpError } from '../lib/errors.js';
 import { pagination, safeText, validate, z } from '../lib/validation.js';
-import { attendancePercentage } from '../lib/academics.js';
+import { attendanceStats, overallAttendance } from '../lib/academics.js';
 
 const router = Router();
 
@@ -341,8 +341,9 @@ router.get('/offerings/:id/analytics', asyncHandler(async (req, res) => {
   await ownedOffering(offeringId, req.user);
   const attendance = await query(
     `SELECT u.id,u.full_name AS "fullName",
-       count(ar.session_id) FILTER (WHERE ar.status <> 'excused')::int AS classes,
-       count(ar.session_id) FILTER (WHERE ar.status = 'present')::int AS present
+       count(ar.status) FILTER (WHERE ar.status = 'present')::int AS present,
+       count(ar.status) FILTER (WHERE ar.status = 'absent')::int AS absent,
+       count(ar.status) FILTER (WHERE ar.status = 'excused')::int AS excused
      FROM offering_students os JOIN users u ON u.id=os.student_id
      LEFT JOIN attendance_sessions s ON s.offering_id=os.offering_id
      LEFT JOIN attendance_records ar ON ar.session_id=s.id AND ar.student_id=os.student_id
@@ -356,10 +357,11 @@ router.get('/offerings/:id/analytics', asyncHandler(async (req, res) => {
     [offeringId]
   );
   res.json({
-    students: attendance.rows.map((row) => ({
-      id: Number(row.id), fullName: row.fullName, classes: row.classes, present: row.present,
-      attendancePercentage: attendancePercentage(row.present, row.classes)
-    })),
+    attendanceSummary: overallAttendance(attendance.rows),
+    students: attendance.rows.map((row) => {
+      const stats = attendanceStats(row);
+      return { ...row, id: Number(row.id), ...stats, attendancePercentage: stats.percentage };
+    }),
     averageMarks: Number(marks.rows[0].average)
   });
 }));

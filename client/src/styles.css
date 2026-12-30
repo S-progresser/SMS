@@ -326,6 +326,10 @@ input:focus, select:focus, textarea:focus { border-color: #8792ed; box-shadow: 0
 .attendance-summary strong { display: block; color: #354158; font: 700 15px var(--ui-font); }
 .attendance-summary p { margin-left: auto; color: var(--muted); font-size: 12px; }
 .shortage-summary strong { color: #ce8c37; }
+@media (max-width: 540px) {
+  .subject-cell, .attendance-advice { width: 112px; white-space: normal; overflow-wrap: anywhere; }
+  .attendance-advice { display: block; }
+}
 .subject-cell strong { color: var(--primary); font-size: 14px; }
 .subject-cell span { color: var(--muted); font-size: 14px; }
 .exam-date { color: #5065c9; font-weight: 600; }
