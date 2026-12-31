@@ -1,3 +1,4 @@
+import { registerTimetable, lockSchedule } from './timetable.js';
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { randomBytes } from 'node:crypto';
@@ -7,6 +8,7 @@ import { accountEmailSchema, pagination, safeText, validate, z } from '../lib/va
 import { mapStudentCsvRow, studentImportBatchSchema } from '../lib/student-import.js';
 
 const router = Router();
+registerTimetable(router);
 const optionalId = z.preprocess((value) => value === '' || value === null ? undefined : value,
   z.coerce.number().int().positive().optional());
 const userInput = z.object({
@@ -450,14 +452,14 @@ router.post('/terms', asyncHandler(async (req, res) => {
 
 router.get('/offerings', asyncHandler(async (req, res) => {
   const result = await query(
-    `SELECT o.id,o.section,o.term_id AS "termId",t.name AS term,c.id AS "courseId",
+    `SELECT o.id,d.college_id AS "collegeId",o.retired_on AS retired,o.section,o.term_id AS "termId",t.name AS term,c.id AS "courseId",
        c.code,c.title,d.name AS department,u.full_name AS faculty,
        count(os.student_id)::int AS students
      FROM course_offerings o JOIN academic_terms t ON t.id=o.term_id
      JOIN courses c ON c.id=o.course_id JOIN departments d ON d.id=c.department_id
      JOIN users u ON u.id=o.faculty_id LEFT JOIN offering_students os ON os.offering_id=o.id
      WHERE ($1::bigint IS NULL OR d.college_id=$1)
-     GROUP BY o.id,t.name,t.starts_on,c.id,d.name,u.full_name ORDER BY t.starts_on DESC,c.code,o.section`
+     GROUP BY o.id,t.name,t.starts_on,c.id,d.name,d.college_id,u.full_name ORDER BY t.starts_on DESC,c.code,o.section`
     , [req.user.collegeId]
   );
   res.json({ data: result.rows.map((row) => ({ ...row, id: Number(row.id), courseId: Number(row.courseId), termId: Number(row.termId) })) });
@@ -504,6 +506,9 @@ router.post('/offerings/:id/students', asyncHandler(async (req, res) => {
       [offeringId, req.user.collegeId]
     );
     if (!offering.rowCount) throw new HttpError(404, 'OFFERING_NOT_FOUND', 'Course section was not found');
+    await lockSchedule(client, offering.rows[0].collegeId, req.user.id);
+    const active = await client.query('SELECT 1 FROM course_offerings WHERE id=$1 AND retired_on IS NULL',[offeringId]);
+    if (!active.rowCount) throw new HttpError(409,'RETIRED','This section has been retired');
     const students = await client.query(
       `SELECT id FROM users WHERE id=ANY($1::bigint[]) AND role='student'
        AND college_id=$2 AND is_active=TRUE`,
@@ -512,12 +517,10 @@ router.post('/offerings/:id/students', asyncHandler(async (req, res) => {
     if (students.rowCount !== new Set(studentIds).size) {
       throw new HttpError(400, 'INVALID_STUDENT', 'Students must be active and belong to this college');
     }
-    for (const studentId of studentIds) {
-      await client.query(
-        'INSERT INTO offering_students(offering_id,student_id) VALUES($1,$2) ON CONFLICT DO NOTHING',
-        [offeringId, studentId]
-      );
-    }
+    await client.query(
+      'INSERT INTO offering_students(offering_id,student_id) SELECT $1,unnest($2::bigint[]) ON CONFLICT DO NOTHING',
+      [offeringId,studentIds]
+    );
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK');

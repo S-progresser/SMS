@@ -1,17 +1,17 @@
+import { today } from './timetable.js';
 import { Router } from 'express';
 import { query } from '../db/pool.js';
 import { asyncHandler, HttpError } from '../lib/errors.js';
-import { isAttendanceShortage, gradePointFromPercentage } from '../lib/academics.js';
+import { attendanceStats, overallAttendance, gradePointFromPercentage } from '../lib/academics.js';
 
 const router = Router();
+router.get('/timetable/today', today);
 
 const attendanceQuery = `
   SELECT o.id,c.code,c.title,o.section,
-    count(ar.status) FILTER (WHERE ar.status <> 'excused')::int AS classes,
     count(ar.status) FILTER (WHERE ar.status = 'present')::int AS present,
-    CASE WHEN count(ar.status) FILTER (WHERE ar.status <> 'excused')=0 THEN 0
-      ELSE round(100.0*count(ar.status) FILTER (WHERE ar.status='present')/
-        count(ar.status) FILTER (WHERE ar.status<>'excused'),1) END AS percentage
+    count(ar.status) FILTER (WHERE ar.status = 'absent')::int AS absent,
+    count(ar.status) FILTER (WHERE ar.status = 'excused')::int AS excused
   FROM offering_students os JOIN course_offerings o ON o.id=os.offering_id
   JOIN courses c ON c.id=o.course_id
   LEFT JOIN attendance_sessions s ON s.offering_id=o.id
@@ -24,8 +24,7 @@ const attendanceQuery = `
 async function getAttendance(studentId) {
   const result = await query(attendanceQuery, [studentId]);
   return result.rows.map((row) => ({
-    ...row, id: Number(row.id), classes: Number(row.classes), present: Number(row.present),
-    percentage: Number(row.percentage), warning: isAttendanceShortage(Number(row.classes), Number(row.percentage))
+    ...row, id: Number(row.id), ...attendanceStats(row)
   }));
 }
 
@@ -56,7 +55,7 @@ router.get('/dashboard', asyncHandler(async (req, res) => {
     )
   ]);
   res.json({
-    attendance,
+    attendance, attendanceSummary: overallAttendance(attendance),
     upcomingExams: exams.rows.map((row) => ({ ...row, id: Number(row.id) })),
     fees: fees.rows.map((row) => {
       const amountDue = Number(row.amountDue);
@@ -116,6 +115,7 @@ router.get('/attendance', asyncHandler(async (req, res) => {
     String(b.classDate).localeCompare(String(a.classDate)) || b.period - a.period
   );
   res.json({
+    attendanceSummary: overallAttendance(attendance),
     data: attendance.map((item) => ({
       ...item,
       sessions: sessionsByOffering.get(Number(item.id)) || []

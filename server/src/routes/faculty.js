@@ -1,10 +1,13 @@
+import { today } from './timetable.js';
+import { atRiskList, validThreshold } from '../lib/atRisk.js';
 import { Router } from 'express';
 import { pool, query } from '../db/pool.js';
 import { asyncHandler, HttpError } from '../lib/errors.js';
 import { pagination, safeText, validate, z } from '../lib/validation.js';
-import { attendancePercentage } from '../lib/academics.js';
+import { attendanceStats, overallAttendance } from '../lib/academics.js';
 
 const router = Router();
+router.get('/timetable/today', today);
 
 async function ownedOffering(offeringId, faculty) {
   const result = await query(
@@ -24,7 +27,7 @@ router.get('/offerings', asyncHandler(async (req, res) => {
      JOIN academic_terms t ON t.id=o.term_id
      LEFT JOIN offering_students os ON os.offering_id=o.id
      JOIN departments d ON d.id=c.department_id
-     WHERE o.faculty_id=$1 AND d.college_id=$2
+     WHERE o.faculty_id=$1 AND d.college_id=$2 AND o.retired_on IS NULL
      GROUP BY o.id,t.name,t.starts_on,c.code,c.title,c.credits,c.semester
      ORDER BY t.starts_on DESC,c.code,o.section`,
     [req.user.id, req.user.collegeId]
@@ -336,13 +339,45 @@ router.get('/offerings/:id/materials', asyncHandler(async (req, res) => {
   res.json({ data: result.rows.map((row) => ({ ...row, id: Number(row.id) })) });
 }));
 
+router.get('/offerings/:id/at-risk', asyncHandler(async (req, res) => {
+  const offeringId = validate(z.coerce.number().int().positive(), req.params.id);
+  const raw = req.query.marksThreshold ?? '40';
+  if (!validThreshold(raw)) throw new HttpError(400, 'INVALID_THRESHOLD', 'Enter a marks threshold from 0 to 100 with up to two decimal places.');
+  await ownedOffering(offeringId, req.user);
+  // Aggregate independently so adding an assessment cannot multiply attendance.
+  const result = await query(
+    `WITH periods AS (
+       SELECT ar.student_id,
+         count(*) FILTER (WHERE ar.status='present')::int AS present,
+         count(*) FILTER (WHERE ar.status='absent')::int AS absent
+       FROM attendance_sessions s JOIN attendance_records ar ON ar.session_id=s.id
+       WHERE s.offering_id=$1 GROUP BY ar.student_id
+     ), scores AS (
+       SELECT am.student_id, sum(am.marks_obtained * 100)::bigint AS earned,
+         sum(a.max_marks * 100)::bigint AS possible
+       FROM assessments a JOIN assessment_marks am ON am.assessment_id=a.id
+       WHERE a.offering_id=$1 GROUP BY am.student_id
+     )
+     SELECT u.id,u.full_name AS "fullName",sp.student_no AS "studentNo",
+       coalesce(p.present,0) AS present,coalesce(p.absent,0) AS absent,m.earned,m.possible
+     FROM offering_students os JOIN course_offerings o ON o.id=os.offering_id
+     JOIN courses c ON c.id=o.course_id JOIN departments d ON d.id=c.department_id
+     JOIN users u ON u.id=os.student_id JOIN student_profiles sp ON sp.user_id=u.id
+     LEFT JOIN periods p ON p.student_id=u.id LEFT JOIN scores m ON m.student_id=u.id
+     WHERE o.id=$1 AND o.faculty_id=$2 AND d.college_id=$3 AND u.college_id=$3 AND u.role='student'
+     ORDER BY u.full_name,u.id`, [offeringId, req.user.id, req.user.collegeId]
+  );
+  res.json(atRiskList(result.rows, Number(raw)));
+}));
+
 router.get('/offerings/:id/analytics', asyncHandler(async (req, res) => {
   const offeringId = validate(z.coerce.number().int().positive(), req.params.id);
   await ownedOffering(offeringId, req.user);
   const attendance = await query(
     `SELECT u.id,u.full_name AS "fullName",
-       count(ar.session_id) FILTER (WHERE ar.status <> 'excused')::int AS classes,
-       count(ar.session_id) FILTER (WHERE ar.status = 'present')::int AS present
+       count(ar.status) FILTER (WHERE ar.status = 'present')::int AS present,
+       count(ar.status) FILTER (WHERE ar.status = 'absent')::int AS absent,
+       count(ar.status) FILTER (WHERE ar.status = 'excused')::int AS excused
      FROM offering_students os JOIN users u ON u.id=os.student_id
      LEFT JOIN attendance_sessions s ON s.offering_id=os.offering_id
      LEFT JOIN attendance_records ar ON ar.session_id=s.id AND ar.student_id=os.student_id
@@ -356,10 +391,11 @@ router.get('/offerings/:id/analytics', asyncHandler(async (req, res) => {
     [offeringId]
   );
   res.json({
-    students: attendance.rows.map((row) => ({
-      id: Number(row.id), fullName: row.fullName, classes: row.classes, present: row.present,
-      attendancePercentage: attendancePercentage(row.present, row.classes)
-    })),
+    attendanceSummary: overallAttendance(attendance.rows),
+    students: attendance.rows.map((row) => {
+      const stats = attendanceStats(row);
+      return { ...row, id: Number(row.id), ...stats, attendancePercentage: stats.percentage };
+    }),
     averageMarks: Number(marks.rows[0].average)
   });
 }));

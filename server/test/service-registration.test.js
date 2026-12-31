@@ -135,7 +135,7 @@ test('student attendance includes only that student’s class records by course'
       return {
         rows: [{
           id: '42', code: 'SCI101', title: 'Data Science', section: 'A',
-          classes: 2, present: 1, percentage: '50.0'
+          absent: 1, present: 1, excused: 0
         }],
         rowCount: 1
       };
@@ -158,7 +158,9 @@ test('student attendance includes only that student’s class records by course'
 
   const response = await fetch(`${baseUrl}/student/attendance`);
   assert.equal(response.status, 200);
-  const { data, absentClasses } = await response.json();
+  const { data, absentClasses, attendanceSummary } = await response.json();
+  assert.equal(attendanceSummary.percentage, 50);
+  assert.equal(data[0].calculator.classesNeeded, 2);
   assert.equal(data[0].id, 42);
   assert.equal(data[0].warning, true);
   assert.deepEqual(data[0].sessions, [{
@@ -283,4 +285,31 @@ test('faculty attendance saves and validates class timing', async (t) => {
   const body = await fetched.json();
   assert.deepEqual(body.session, { startTime: '09:30', endTime: '10:30' });
   assert.deepEqual(body.data, [{ studentId: 17, status: 'absent' }]);
+});
+
+test('dashboard, subject list and faculty analytics agree on counts and exact shortages', async t => {
+  const rows = [
+    { id: 1, present: 1499, absent: 500, excused: 3 },
+    { id: 2, present: 0, absent: 0, excused: 4 },
+    { id: 3, present: 3, absent: 1, excused: 0 }
+  ];
+  t.mock.method(pool, 'query', async sql => {
+    if (sql.includes('count(ar.status)')) return { rows };
+    if (sql.includes('SELECT o.id FROM course_offerings')) return { rowCount: 1 };
+    if (sql.includes('AVG(am.marks_obtained')) return { rows: [{ average: 0 }] };
+    return { rows: [] };
+  });
+  const student = await listen(routerApp('/api/student', studentRouter, { id: 17 }), t);
+  const faculty = await listen(routerApp('/api/faculty', facultyRouter, { id: 18, collegeId: 1 }), t);
+  const dashboard = await (await fetch(student + '/student/dashboard')).json();
+  const attendance = await (await fetch(student + '/student/attendance')).json();
+  const analytics = await (await fetch(faculty + '/faculty/offerings/42/analytics')).json();
+  assert.equal(dashboard.attendanceShortages, 1);
+  assert.equal(dashboard.attendanceSummary.classes, 2003);
+  assert.deepEqual(attendance.attendanceSummary, dashboard.attendanceSummary);
+  assert.deepEqual(analytics.attendanceSummary, dashboard.attendanceSummary);
+  for (const list of [dashboard.attendance, attendance.data, analytics.students]) {
+    assert.deepEqual(list.map(row => row.warning), [true, false, false]);
+    assert.deepEqual(list.map(row => row.hasData), [true, false, true]);
+  }
 });

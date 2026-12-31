@@ -326,6 +326,10 @@ input:focus, select:focus, textarea:focus { border-color: #8792ed; box-shadow: 0
 .attendance-summary strong { display: block; color: #354158; font: 700 15px var(--ui-font); }
 .attendance-summary p { margin-left: auto; color: var(--muted); font-size: 12px; }
 .shortage-summary strong { color: #ce8c37; }
+@media (max-width: 540px) {
+  .subject-cell, .attendance-advice { width: 112px; white-space: normal; overflow-wrap: anywhere; }
+  .attendance-advice { display: block; }
+}
 .subject-cell strong { color: var(--primary); font-size: 14px; }
 .subject-cell span { color: var(--muted); font-size: 14px; }
 .exam-date { color: #5065c9; font-weight: 600; }
@@ -600,4 +604,37 @@ input:focus, select:focus, textarea:focus { border-color: #8792ed; box-shadow: 0
   .receipt-backdrop * { visibility: visible !important; }
   .receipt-dialog { position: absolute; top: 0; left: 0; width: 100%; max-height: none; overflow: visible; padding: 24px; border: 0; border-radius: 0; box-shadow: none; }
   .receipt-actions { display: none !important; }
+}
+
+.risk-controls, .risk-controls form { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; }
+.risk-controls { justify-content: space-between; margin: 16px 0; }
+.risk-controls label { display: grid; gap: 5px; font-weight: 600; }
+.risk-controls input { width: 155px; }
+@media (max-width: 540px) {
+  .risk-controls > * { width: 100%; }
+  .risk-controls form label { flex: 1; min-width: 120px; }
+  .risk-controls input { width: 100%; }
+}
+
+.timetable { overflow-wrap: anywhere; }
+.timetable label { display: grid; gap: 5px; font-weight: 600; min-width: 0; }
+.tt-actions { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
+.tt-actions label { max-width: 100%; }
+.tt-actions select { max-width: 100%; }
+.timetable > .tt-actions, .tt-editor { margin: 0 0 20px; }
+.tt-actions.tt-assignment { border-top: 1px solid var(--line); padding-top: 18px; margin-top: 18px; }
+.tt-row { display: grid; grid-template-columns: 150px 1fr auto; align-items: center; gap: 16px; padding: 16px 0; border-top: 1px solid var(--line); }
+.tt-row p, .tt-note { color: var(--muted); margin: 5px 0 0; line-height: 1.55; }
+.tt-note { background: var(--background,#f5f5fa); padding: 12px; border-radius: 9px; }
+.tt-time { color: var(--primary); font-weight: 600; }
+.tt-time strong { display: block; margin-bottom: 5px; }
+.tt-editor { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit,minmax(min(190px,100%),1fr)); }
+.tt-editor input, .tt-editor select { width: 100%; min-width: 0; }
+.tt-editor .tt-actions { grid-column: 1/-1; }
+.timetable summary { cursor: pointer; padding: 14px 0; font-weight: 600; }
+@media(max-width:650px) {
+  .tt-row { grid-template-columns: 1fr; gap: 8px; }
+  .tt-actions label { width: 100%; }
+  .timetable .panel-heading { flex-wrap: wrap; }
+  .tt-time strong { display: inline; margin-right: 8px; }
 }
